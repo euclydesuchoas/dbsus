@@ -30,7 +30,7 @@ Calculated from the default options: 5 attempts, with waits of 7.5 to 15 seconds
 | The data connection opens, but no listing data arrives | `ReadTimeout` reading (60 s), then `ReadTimeout` waiting for the server's final reply (60 s): 120 s | 10 min 7.5 s to 10 min 15 s |
 | The data connection opens, but no download data arrives | `ReadTimeout` (60 s); the client then closes the connection, so there is no wait for a final reply | 5 min 7.5 s to 5 min 15 s |
 
-The same formulas were checked against a local test server with small timeouts (`ConnectTimeout` 200 ms, `ReadTimeout` 300 ms, `InitialRetryDelay` 100 ms), on .NET 10 and .NET Framework 4.8.1. `ReadTimeout` limits each wait, for a reply or for data, not a whole operation: a download that keeps receiving data slowly is never cut by it.
+The second and third rows were measured against a local test server with small timeouts (`ReadTimeout` 300 ms, `InitialRetryDelay` 100 ms), on .NET 10 and .NET Framework 4.8.1. The first row is only calculated, with the same formula (5 times the time per attempt, plus the waits): no test makes a connection that never answers. `ReadTimeout` limits each wait, for a reply or for data, not a whole operation: a download that keeps receiving data slowly is never cut by it.
 
 These waits end at their timeouts, and canceling the token ends them at once (the connection is closed and not reused). This was verified on .NET 10 and .NET Framework 4.8.1; .NET 8 and 9, Mono, Unity and Xamarin were not checked.
 
