@@ -22,13 +22,13 @@ To see each failed attempt as it happens, set `OnRetry` and log its `Operation`,
 
 ## Worst case
 
-Calculated from the default options, for a listing or a download whose data connection fails: 5 attempts, with waits of 7.5 to 15 seconds in all between them; the data connection goes to a single address, once per attempt, for a `Host` that has a single address, as the DATASUS server's had in October 2026; with several addresses, it tries them in order.
+Calculated from the default options: 5 attempts, with waits of 7.5 to 15 seconds in all between them. The times are for a `Host` with a single address, as the DATASUS server's had in October 2026: `ConnectTimeout` is per address, and each connection tries the addresses in order, so with several, a connection that none of them answers takes `ConnectTimeout` for each.
 
-| The data connection... | Per attempt | Until the exception |
+| What fails | Per attempt | Until the exception |
 |---|---|---|
-| never answers | `ConnectTimeout`: 30 s | 2 min 37.5 s to 2 min 45 s |
-| opens, but no listing data arrives | `ReadTimeout` reading (60 s), then `ReadTimeout` waiting for the server's final reply (60 s): 120 s | 10 min 7.5 s to 10 min 15 s |
-| opens, but no download data arrives | `ReadTimeout` (60 s); the client then closes the connection, so there is no wait for a final reply | 5 min 7.5 s to 5 min 15 s |
+| The control connection (port 21), in any operation, or the data connection never answers | `ConnectTimeout`: 30 s | 2 min 37.5 s to 2 min 45 s |
+| The data connection opens, but no listing data arrives | `ReadTimeout` reading (60 s), then `ReadTimeout` waiting for the server's final reply (60 s): 120 s | 10 min 7.5 s to 10 min 15 s |
+| The data connection opens, but no download data arrives | `ReadTimeout` (60 s); the client then closes the connection, so there is no wait for a final reply | 5 min 7.5 s to 5 min 15 s |
 
 The same formulas were checked against a local test server with small timeouts (`ConnectTimeout` 200 ms, `ReadTimeout` 300 ms, `InitialRetryDelay` 100 ms), on .NET 10 and .NET Framework 4.8.1. `ReadTimeout` limits each wait, for a reply or for data, not a whole operation: a download that keeps receiving data slowly is never cut by it.
 
