@@ -19,7 +19,8 @@ public enum DatasusProgressStage
     FromCache = 2,
 
     /// <summary>
-    /// The file is being read without a download (<c>OpenStreamingReaderAsync</c>).
+    /// The file is being read without a download (<c>OpenStreamingReaderAsync</c>, experimental:
+    /// DBSUS001); only those readers report this stage, and the value itself is not marked.
     /// <see cref="DatasusProgressInfo.BytesDone"/> counts the bytes received from the server, up to
     /// about 1 MiB ahead of what the reader has consumed.
     /// </summary>

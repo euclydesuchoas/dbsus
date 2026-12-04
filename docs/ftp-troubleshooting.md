@@ -36,7 +36,7 @@ These waits end at their timeouts, and canceling the token ends them at once (th
 
 In a web request or any call with a deadline, lower `MaxRetries`, `ConnectTimeout` and `ReadTimeout`, and pass a cancellation token that carries the deadline.
 
-## Reading without a download (preview)
+## Reading without a download (experimental)
 
 What a reader from `OpenStreamingReaderAsync` shows when something goes wrong:
 

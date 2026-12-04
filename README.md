@@ -68,7 +68,7 @@ Reading by path, without a download, and everything else the client does are in 
 - Tested with dBase III files. Field types `C`, `N`, `F`, `D` and `L` are interpreted; others are exposed only as their stored bytes. DbSus reads; it does not write `.dbc` files.
 - The reader is forward-only and not thread-safe. `DatasusClient` is thread-safe.
 - A listing from the server can be partial if the client's read of it fails while the server still answers `226` (see "A known limit of listings" in [FTP troubleshooting](https://github.com/euclydesuchoas/dbsus/blob/main/docs/ftp-troubleshooting.md)).
-- Reading a table without a download (`OpenStreamingReaderAsync`) is opt-in and in preview: its API and its behavior may change before a stable release.
+- Reading a table without a download (`OpenStreamingReaderAsync`) is experimental: a call to it does not compile until the diagnostic DBSUS001 is suppressed, and its API and its behavior may change in a minor version (see [experimental features](https://github.com/euclydesuchoas/dbsus/blob/main/docs/experimental.md)).
 - The handling of stalled reads in `DbSus.Client` was verified on .NET 10 and .NET Framework 4.8.1; .NET 8 and 9, Mono, Unity and Xamarin were not checked (see [compatibility](https://github.com/euclydesuchoas/dbsus/blob/main/docs/compatibility.md)).
 
 The other limitations are in the guides and in the [changelog](https://github.com/euclydesuchoas/dbsus/blob/main/CHANGELOG.md).
@@ -85,7 +85,7 @@ To report a vulnerability of DbSus itself, in private, see the [security policy]
 
 ## More
 
-- Guides: [reading](https://github.com/euclydesuchoas/dbsus/blob/main/docs/reading.md), [client](https://github.com/euclydesuchoas/dbsus/blob/main/docs/client.md), [DATASUS paths and file names](https://github.com/euclydesuchoas/dbsus/blob/main/docs/datasus-paths.md), [FTP troubleshooting](https://github.com/euclydesuchoas/dbsus/blob/main/docs/ftp-troubleshooting.md), [performance](https://github.com/euclydesuchoas/dbsus/blob/main/docs/performance.md), [compatibility](https://github.com/euclydesuchoas/dbsus/blob/main/docs/compatibility.md), [changelog](https://github.com/euclydesuchoas/dbsus/blob/main/CHANGELOG.md).
+- Guides: [reading](https://github.com/euclydesuchoas/dbsus/blob/main/docs/reading.md), [client](https://github.com/euclydesuchoas/dbsus/blob/main/docs/client.md), [DATASUS paths and file names](https://github.com/euclydesuchoas/dbsus/blob/main/docs/datasus-paths.md), [FTP troubleshooting](https://github.com/euclydesuchoas/dbsus/blob/main/docs/ftp-troubleshooting.md), [performance](https://github.com/euclydesuchoas/dbsus/blob/main/docs/performance.md), [compatibility](https://github.com/euclydesuchoas/dbsus/blob/main/docs/compatibility.md), [experimental features](https://github.com/euclydesuchoas/dbsus/blob/main/docs/experimental.md), [changelog](https://github.com/euclydesuchoas/dbsus/blob/main/CHANGELOG.md).
 - Questions: open a discussion, <https://github.com/euclydesuchoas/dbsus/discussions>. To report a problem or to comment on how you use DbSus, open an issue in the repository on GitHub (the **Issues** tab has a form for each). Do not attach a file of DATASUS and do not paste the content of records, which can hold personal data: give the path of the file on the server. To change the code, see [contributing](https://github.com/euclydesuchoas/dbsus/blob/main/CONTRIBUTING.md).
 
 ## License
