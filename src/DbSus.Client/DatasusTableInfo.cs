@@ -22,7 +22,7 @@ public sealed class DatasusTableInfo
         // OpenReaderAsync(table) and OpenStreamingReaderAsync(table) will read.
         Parts = new ReadOnlyCollection<DatasusFileInfo>([.. parts]);
         long size = 0;
-        foreach (var part in parts)
+        foreach (var part in Parts)
         {
             size += part.Size;
         }
