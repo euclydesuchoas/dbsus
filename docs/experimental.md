@@ -1,6 +1,6 @@
 # Experimental features
 
-What the diagnostic DBSUS001 means, how to use the feature it marks, and when that feature becomes stable. Every version of `DbSus.Client` links to this page, so it keeps its name.
+What the diagnostic DBSUS001 means, how to use the feature it marks, and when that feature becomes stable. Every version of `DbSus.Client` that carries the mark points to this page, so it keeps its name.
 
 ## DBSUS001: reading without a download
 
