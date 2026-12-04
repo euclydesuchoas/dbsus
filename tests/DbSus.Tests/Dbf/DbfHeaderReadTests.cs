@@ -21,6 +21,19 @@ public class DbfHeaderReadTests
     }
 
     [Fact]
+    public void Read_FieldsCannotBeChangedThroughACast()
+    {
+        var header = DbfHeader.Read(new MemoryStream(Dbf));
+
+        Assert.False(header.Fields is List<DbfField>);
+        var list = Assert.IsAssignableFrom<IList<DbfField>>(header.Fields);
+        Assert.True(list.IsReadOnly);
+        Assert.Throws<NotSupportedException>(() => list[0] = header.Fields[1]);
+        Assert.Throws<NotSupportedException>(() => list.Add(header.Fields[0]));
+        Assert.Equal(["CODE", "QTY"], header.Fields.Select(field => field.Name));
+    }
+
+    [Fact]
     public void Read_DbcStream_ReadsTheUncompressedHeaderOnly()
     {
         var dbc = SyntheticDbc.BuildDbc(Dbf);

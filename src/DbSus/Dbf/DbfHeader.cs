@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace DbSus.Dbf;
 
 /// <summary>
@@ -16,7 +18,7 @@ public sealed class DbfHeader
         int headerLength,
         int recordLength,
         byte languageDriverId,
-        IReadOnlyList<DbfField> fields,
+        List<DbfField> fields,
         int unusedRecordBytes)
     {
         Version = version;
@@ -25,7 +27,8 @@ public sealed class DbfHeader
         HeaderLength = headerLength;
         RecordLength = recordLength;
         LanguageDriverId = languageDriverId;
-        Fields = fields;
+        // Wrapped, so that a cast to List<DbfField> cannot change the header.
+        Fields = new ReadOnlyCollection<DbfField>(fields);
         UnusedRecordBytes = unusedRecordBytes;
     }
 

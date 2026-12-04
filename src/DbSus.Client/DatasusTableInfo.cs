@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+
 namespace DbSus.Client;
 
 /// <summary>
@@ -16,7 +18,9 @@ public sealed class DatasusTableInfo
         Period = period;
         IsPreliminary = isPreliminary;
         Path = path;
-        Parts = parts;
+        // A read-only copy: neither a cast nor the list it was made from can change the table that
+        // OpenReaderAsync(table) and OpenStreamingReaderAsync(table) will read.
+        Parts = new ReadOnlyCollection<DatasusFileInfo>([.. parts]);
         long size = 0;
         foreach (var part in parts)
         {
