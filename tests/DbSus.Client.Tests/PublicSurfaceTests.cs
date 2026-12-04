@@ -72,6 +72,52 @@ public class PublicSurfaceTests
         Assert.Null(type.GetProperty(nameof(DatasusFileRequest.Table))!.SetMethod);
     }
 
+    // By the attribute's name, not its type: on net481 the client is the netstandard2.0 build, which
+    // carries an internal copy of the attribute. DatasusProgressStage.Streaming stays unmarked.
+    [Fact]
+    public void OnlyTheMethodsThatReadWithoutADownload_AreExperimental()
+    {
+        string[] expected =
+        [
+            "DatasusClient.OpenNationalStreamingReaderAsync(DatasusDataset, DatasusPeriod, DbfReadOptions, DbcReadOptions, CancellationToken)",
+            "DatasusClient.OpenStreamingReaderAsync(DatasusDataset, DatasusUf, DatasusPeriod, DbfReadOptions, DbcReadOptions, CancellationToken)",
+            "DatasusClient.OpenStreamingReaderAsync(DatasusFileRequest, CancellationToken)",
+            "DatasusClient.OpenStreamingReaderAsync(DatasusTableInfo, DbfReadOptions, DbcReadOptions, CancellationToken)",
+            "DatasusClient.OpenStreamingReaderAsync(String, DbfReadOptions, DbcReadOptions, CancellationToken)",
+        ];
+        var marked = new List<string>();
+        foreach (var assembly in new[] { typeof(DatasusClient).Assembly, typeof(DbSus.Dbf.DbfReader).Assembly })
+        {
+            Assert.Null(Experimental(assembly.CustomAttributes));
+            foreach (var type in assembly.GetExportedTypes())
+            {
+                Assert.Null(Experimental(type.CustomAttributes));
+                foreach (var member in type.GetMembers(BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                {
+                    var attribute = Experimental(member.CustomAttributes);
+                    if (attribute is null)
+                    {
+                        continue;
+                    }
+
+                    Assert.Equal("DBSUS001", attribute.ConstructorArguments.Single().Value);
+                    Assert.Equal("https://github.com/euclydesuchoas/dbsus/blob/main/docs/experimental.md", Named(attribute, "UrlFormat"));
+                    Assert.Contains("suppress DBSUS001", Named(attribute, "Message"), StringComparison.Ordinal);
+                    var parameters = member is MethodBase method ? string.Join(", ", method.GetParameters().Select(parameter => parameter.ParameterType.Name)) : "not a method";
+                    marked.Add($"{type.Name}.{member.Name}({parameters})");
+                }
+            }
+        }
+
+        Assert.Equal(expected, marked.OrderBy(name => name, StringComparer.Ordinal));
+    }
+
+    private static CustomAttributeData? Experimental(IEnumerable<CustomAttributeData> attributes) =>
+        attributes.SingleOrDefault(attribute => attribute.AttributeType.FullName == "System.Diagnostics.CodeAnalysis.ExperimentalAttribute");
+
+    private static string? Named(CustomAttributeData attribute, string name) =>
+        (string?)attribute.NamedArguments.Single(argument => argument.MemberName == name).TypedValue.Value;
+
     private static void AssertReadOnlyFileInfo(PropertyInfo property)
     {
         Assert.Equal(typeof(DatasusFileInfo), property.PropertyType);
