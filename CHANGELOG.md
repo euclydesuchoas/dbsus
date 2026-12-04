@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format foll
 
 ## [Unreleased]
 
+### Changed
+
+- `DbSus.Client`: reading without a download is marked experimental with `[Experimental("DBSUS001")]`: `OpenStreamingReaderAsync` (its four overloads) and `OpenNationalStreamingReaderAsync`. Code that calls them no longer compiles until it suppresses DBSUS001, with `<NoWarn>$(NoWarn);DBSUS001</NoWarn>` in the project file or `#pragma warning disable DBSUS001` in the code. Their behavior did not change. They stay experimental in 1.0.0, outside its compatibility promise, and become stable in a later 1.x minor version; what that takes, and the compilers that show the mark, are in [experimental features](https://github.com/euclydesuchoas/dbsus/blob/main/docs/experimental.md). `DatasusProgressStage.Streaming` is not marked.
+
+### Fixed
+
+- `DbfHeader.Fields` (`DbSus`) and `DatasusTableInfo.Parts` (`DbSus.Client`) are read-only collections now. A cast to `List<T>` or to an array let code change them, and a table changed that way was then read by `OpenReaderAsync(table)` and `OpenStreamingReaderAsync(table)`; that cast now fails, and so does a change through `IList<T>` (`NotSupportedException`). Their declared type, `IReadOnlyList<T>`, did not change.
+
 ## [0.1.0-preview.8] - 2026-11-30
 
 ### Known limitations
