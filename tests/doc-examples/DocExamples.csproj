@@ -14,10 +14,14 @@
     <Nullable>disable</Nullable>
     <IsPackable>false</IsPackable>
     <RootNamespace>DocExamples</RootNamespace>
-    <!-- Snippets are not production code: no analyzers, and unused example variables are fine. -->
+    <!--
+      Snippets are not production code: no analyzers, and unused example variables are fine. The
+      examples of reading without a download need DBSUS001 suppressed, as a reader's project does
+      (docs/experimental.md).
+    -->
     <AnalysisLevel>none</AnalysisLevel>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
-    <NoWarn>$(NoWarn);CS0168;CS0219</NoWarn>
+    <NoWarn>$(NoWarn);CS0168;CS0219;DBSUS001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,6 +7,8 @@
     <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- The tests use the experimental reading without a download (DBSUS001) on purpose. -->
+    <NoWarn>$(NoWarn);DBSUS001</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>

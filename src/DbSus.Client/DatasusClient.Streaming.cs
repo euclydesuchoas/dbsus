@@ -15,7 +15,7 @@ public sealed partial class DatasusClient
     private int _streamingReaders;
 
     /// <summary>
-    /// Preview: this method's API and behavior may change before a stable release. Opens a table
+    /// Experimental (DBSUS001): this method's API and behavior may change in a minor version. Opens a table
     /// for reading straight from the server, without downloading it: every part of the table (see
     /// <see cref="FindPartsAsync"/>), in order, as one <see cref="DbfReader"/>.
     /// </summary>
@@ -121,6 +121,7 @@ public sealed partial class DatasusClient
     /// <exception cref="InvalidDataException">A part's header is invalid, or the parts' schemas differ.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled during the opening.</exception>
     [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = OverloadsJustification)]
+    [Experimental(Experiments.StreamingDiagnosticId, UrlFormat = Experiments.StreamingUrl, Message = Experiments.StreamingMessage)]
     public async Task<DbfReader> OpenStreamingReaderAsync(string path, DbfReadOptions? dbfOptions = null, DbcReadOptions? dbcOptions = null, CancellationToken cancellationToken = default)
     {
         Guard.NotDisposed(_disposed, this);
@@ -128,7 +129,7 @@ public sealed partial class DatasusClient
     }
 
     /// <summary>
-    /// Preview: this method's API and behavior may change before a stable release. Opens a table for
+    /// Experimental (DBSUS001): this method's API and behavior may change in a minor version. Opens a table for
     /// reading straight from the server, without downloading it, as the overloads that take a path or
     /// a table do, from a request that says who receives the progress of this call (see
     /// <see cref="DatasusFileRequest.Progress"/>).
@@ -162,6 +163,7 @@ public sealed partial class DatasusClient
     /// <exception cref="InvalidDataException">A part's header is invalid, or the parts' schemas differ.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled during the opening.</exception>
     [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = OverloadsJustification)]
+    [Experimental(Experiments.StreamingDiagnosticId, UrlFormat = Experiments.StreamingUrl, Message = Experiments.StreamingMessage)]
     public async Task<DbfReader> OpenStreamingReaderAsync(DatasusFileRequest request, CancellationToken cancellationToken = default)
     {
         Guard.NotDisposed(_disposed, this);
@@ -177,7 +179,7 @@ public sealed partial class DatasusClient
     }
 
     /// <summary>
-    /// Preview: this method's API and behavior may change before a stable release. Opens a table
+    /// Experimental (DBSUS001): this method's API and behavior may change in a minor version. Opens a table
     /// already found for reading straight from the server, without downloading it and without
     /// looking for the table again, as one <see cref="DbfReader"/> over exactly
     /// <see cref="DatasusTableInfo.Parts"/>, in order. Use it to read preliminary data; for final data,
@@ -238,6 +240,7 @@ public sealed partial class DatasusClient
     /// <exception cref="InvalidDataException">A part's header is invalid, or the parts' schemas differ.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled during the opening.</exception>
     [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = OverloadsJustification)]
+    [Experimental(Experiments.StreamingDiagnosticId, UrlFormat = Experiments.StreamingUrl, Message = Experiments.StreamingMessage)]
     public async Task<DbfReader> OpenStreamingReaderAsync(DatasusTableInfo table, DbfReadOptions? dbfOptions = null, DbcReadOptions? dbcOptions = null, CancellationToken cancellationToken = default)
     {
         Guard.NotDisposed(_disposed, this);
@@ -247,7 +250,7 @@ public sealed partial class DatasusClient
     }
 
     /// <summary>
-    /// Preview: this method's API and behavior may change before a stable release. Finds the table
+    /// Experimental (DBSUS001): this method's API and behavior may change in a minor version. Finds the table
     /// of one state and period in the folder of <b>final</b> data, as
     /// <see cref="OpenReaderAsync(DatasusDataset, DatasusUf, DatasusPeriod, DbfReadOptions, DbcReadOptions, CancellationToken)"/>
     /// does, and opens it for reading straight from the server, without downloading it, as
@@ -282,6 +285,7 @@ public sealed partial class DatasusClient
     /// <exception cref="InvalidDataException">A part's header is invalid, or the parts' schemas differ.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled during the opening.</exception>
     [SuppressMessage("ApiDesign", "RS0026:Do not add multiple public overloads with optional parameters", Justification = OverloadsJustification)]
+    [Experimental(Experiments.StreamingDiagnosticId, UrlFormat = Experiments.StreamingUrl, Message = Experiments.StreamingMessage)]
     public async Task<DbfReader> OpenStreamingReaderAsync(DatasusDataset dataset, DatasusUf uf, DatasusPeriod period, DbfReadOptions? dbfOptions = null, DbcReadOptions? dbcOptions = null, CancellationToken cancellationToken = default)
     {
         Guard.NotDisposed(_disposed, this);
@@ -293,7 +297,7 @@ public sealed partial class DatasusClient
     }
 
     /// <summary>
-    /// Preview: this method's API and behavior may change before a stable release. Finds the table
+    /// Experimental (DBSUS001): this method's API and behavior may change in a minor version. Finds the table
     /// for the whole country of one period in the folder of <b>final</b> data, as
     /// <see cref="OpenNationalReaderAsync"/> does, and opens it for reading straight from the server,
     /// without downloading it, as
@@ -326,6 +330,7 @@ public sealed partial class DatasusClient
     /// <exception cref="DatasusRetriesExhaustedException">Transient failures persisted after every retry.</exception>
     /// <exception cref="InvalidDataException">The header is invalid.</exception>
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was canceled during the opening.</exception>
+    [Experimental(Experiments.StreamingDiagnosticId, UrlFormat = Experiments.StreamingUrl, Message = Experiments.StreamingMessage)]
     public async Task<DbfReader> OpenNationalStreamingReaderAsync(DatasusDataset dataset, DatasusPeriod period, DbfReadOptions? dbfOptions = null, DbcReadOptions? dbcOptions = null, CancellationToken cancellationToken = default)
     {
         Guard.NotDisposed(_disposed, this);
