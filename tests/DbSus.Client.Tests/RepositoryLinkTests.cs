@@ -20,7 +20,7 @@ public class RepositoryLinkTests
 
         Assert.Equal("docs/experimental.md", file);
         var path = Path.Combine(RepositoryPaths.Root, "docs", "experimental.md");
-        Assert.True(File.Exists(path), $"{file} is missing: every version of DbSus.Client links to it, so it keeps its name.");
+        Assert.True(File.Exists(path), $"{file} is missing: every version of DbSus.Client that carries the mark points to it, so it keeps its name.");
         Assert.Contains(Experiments.StreamingDiagnosticId, File.ReadAllText(path), StringComparison.Ordinal);
     }
 
