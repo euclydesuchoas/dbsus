@@ -70,6 +70,14 @@ The file types, their folders and names, and what the catalog leaves out are in 
 
 **Experimental (DBSUS001):** `OpenStreamingReaderAsync` and `OpenNationalStreamingReaderAsync` are experimental. A call to them does not compile until the diagnostic DBSUS001 is suppressed, and their API and their behavior may change in a minor version. How to suppress it, and when the feature becomes stable, are in [experimental features](https://github.com/euclydesuchoas/dbsus/blob/main/docs/experimental.md). The other methods of the client do not use it.
 
+The examples below compile only with DBSUS001 suppressed, for example in the project file (or with `#pragma warning disable DBSUS001` around the calls):
+
+```xml
+<PropertyGroup>
+  <NoWarn>$(NoWarn);DBSUS001</NoWarn>
+</PropertyGroup>
+```
+
 `OpenStreamingReaderAsync` reads a table straight from the server, as it arrives, without writing it to disk. Use it when there is no disk to spare for the file, or to start on the first records before the whole file has arrived. It does not speed up the transfer: it reads the file over one connection, as a download does.
 
 ```csharp
