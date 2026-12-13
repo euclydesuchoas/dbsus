@@ -1,7 +1,7 @@
 namespace DbSus.Client;
 
-// What the [Experimental] attribute of reading without a download says. Callers suppress the diagnostic by its ID, and every version carries the URL in its binary: the
-// ID is never reused for another feature, and docs/experimental.md never changes its name.
+// What the [Experimental] attribute of reading without a download says. Callers suppress the diagnostic by its ID, and every version that carries the mark has the URL in
+// its binary: the ID is never reused for another feature, and docs/experimental.md never changes its name.
 internal static class Experiments
 {
     internal const string StreamingDiagnosticId = "DBSUS001";
