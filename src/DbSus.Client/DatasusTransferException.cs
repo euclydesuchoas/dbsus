@@ -38,12 +38,32 @@ public abstract class DatasusTransferException : IOException
 }
 
 /// <summary>
-/// Transient failures (dropped connections, timeouts, FTP 4xx replies, truncated transfers, or an
-/// exception that the FTP library is not meant to throw) persisted after
-/// <see cref="DatasusClientOptions.MaxRetries"/> retries. The last failure is the
-/// <see cref="Exception.InnerException"/>. A download also throws it, without an inner exception,
-/// when the file changed on the server at every attempt to download it.
+/// Transient failures persisted after every retry that <see cref="DatasusClientOptions.MaxRetries"/> allows.
 /// </summary>
+/// <remarks>
+/// <para>
+/// Transient failures are dropped connections, timeouts, FTP 4xx replies, truncated transfers, and
+/// exceptions that the FTP library is not meant to throw. Each one before the last is passed to
+/// <see cref="DatasusClientOptions.OnRetry"/> as it happens.
+/// </para>
+/// <para>
+/// The message begins with the operation, the number of attempts and the last failure. It goes on
+/// with how long the attempts took, the waits between them included, and, when there was more
+/// than one, what each attempt was doing and how it failed. Its wording may change between
+/// versions.
+/// </para>
+/// <para>
+/// The <see cref="Exception.InnerException"/> is the last failure, and
+/// <see cref="DatasusTransferException.FtpReplyCode"/> its reply code. The type of the inner
+/// exception is not part of the contract and may change in any version; use
+/// <see cref="DatasusTransferException.FtpReplyCode"/> and the message instead. The same holds for
+/// <see cref="DatasusRetryInfo.Exception"/>.
+/// </para>
+/// <para>
+/// A download also throws it, without an inner exception, when the file changed on the server at
+/// every attempt to download it.
+/// </para>
+/// </remarks>
 [SuppressMessage("Design", "CA1032", Justification = "Created only by the client with the transfer details.")]
 public sealed class DatasusRetriesExhaustedException : DatasusTransferException
 {
@@ -55,14 +75,24 @@ public sealed class DatasusRetriesExhaustedException : DatasusTransferException
 
 /// <summary>
 /// The server refused the request with a permanent FTP reply (5xx), for example <c>530</c>, not
-/// logged in. It is not retried. For a file, 550 is not one of these: it means that the file does
-/// not exist, and is a <see cref="FileNotFoundException"/>. For a listing, 550 is one of these: FTP
-/// uses it both for a folder that does not exist and for one that may not be read, so a refused
-/// listing is never reported as a missing file; <see cref="DatasusTransferException.FtpReplyCode"/>
-/// has the code and the message has the reply. The one exception is the folder of preliminary data
-/// of a dataset of <see cref="DatasusCatalog"/>, which is optional: a 550 to its listing is taken
-/// as there being no such folder.
+/// logged in. It is not retried.
 /// </summary>
+/// <remarks>
+/// <para>
+/// For a file, 550 is not one of these: it means that the file does not exist, and is a
+/// <see cref="FileNotFoundException"/>. For a listing, 550 is one of these: FTP uses it both for a
+/// folder that does not exist and for one that may not be read, so a refused listing is never
+/// reported as a missing file. The one exception is the folder of preliminary data of a dataset of
+/// <see cref="DatasusCatalog"/>, which is optional: a 550 to its listing is taken as there being no
+/// such folder.
+/// </para>
+/// <para>
+/// <see cref="DatasusTransferException.FtpReplyCode"/> has the code, and the message has the
+/// reply. When there is an <see cref="Exception.InnerException"/>, its type is not part of the
+/// contract and may change in any version; use <see cref="DatasusTransferException.FtpReplyCode"/>
+/// and the message instead.
+/// </para>
+/// </remarks>
 [SuppressMessage("Design", "CA1032", Justification = "Created only by the client with the transfer details.")]
 public sealed class DatasusRequestRefusedException : DatasusTransferException
 {
