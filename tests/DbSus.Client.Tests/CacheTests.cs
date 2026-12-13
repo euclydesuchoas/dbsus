@@ -14,6 +14,30 @@ public sealed class CacheTests : IDisposable
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // A client keeps a gate only for the cache entries that a call is using: none once the calls
+    // are over, however many entries it touched, so a client that lives long does not grow.
+    [Fact]
+    public async Task DownloadAsync_LeavesNoGateBehind()
+    {
+        var names = Enumerable.Range(0, 5).Select(i => Dados + $"/RDRR22{i:00}.dbc").ToArray();
+        for (var i = 0; i < names.Length; i++)
+        {
+            _fixture.Server.Add(names[i], ClientFixture.Dbc("A" + i));
+        }
+
+        var client = _fixture.Client();
+
+        // Two calls for each entry at once, then each entry again, from the cache.
+        await Task.WhenAll(names.SelectMany(name => new[] { client.DownloadAsync(name, Ct), client.DownloadAsync(name, Ct) }));
+        foreach (var name in names)
+        {
+            await client.DownloadAsync(name, Ct);
+        }
+
+        Assert.Equal(names.Length, _fixture.Server.Transfers);
+        Assert.Equal(0, client.CacheGateCount);
+    }
+
     [Fact]
     public async Task DownloadAsync_EntryLockedByAnotherProcess_WaitsAndTimesOut()
     {

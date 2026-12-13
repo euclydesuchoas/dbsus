@@ -37,7 +37,7 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
     private readonly Func<string, long?> _freeSpace;
     private readonly Func<DateTime> _utcNow;
     private readonly ConcurrentDictionary<string, (DateTime FetchedUtc, IReadOnlyList<RemoteEntry> Entries)> _listings = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _gates = new(StringComparer.OrdinalIgnoreCase);
+    private readonly EntryGates _gates = new();
     private int _tempCleaned;
     private volatile bool _disposed;
 
@@ -71,6 +71,9 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
     }
 
     private string Root => _options.RootPath.TrimEnd('/');
+
+    /// <summary>Gets how many cache entries have a gate now: only those in use. Tests check it.</summary>
+    internal int CacheGateCount => _gates.Count;
 
     /// <summary>Lists a directory (files and subdirectories). Listings are reused for <see cref="DatasusClientOptions.ListingCacheDuration"/>.</summary>
     /// <param name="directory">Directory relative to the root, e.g. <c>/SIHSUS/200801_/Dados</c>; empty or <c>/</c> for the root.</param>
@@ -813,9 +816,8 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
         }
 
         WriteCacheEntry(remote, () => Directory.CreateDirectory(entry.Directory));
-        var gate = _gates.GetOrAdd(entry.Directory, _ => new SemaphoreSlim(1, 1));
         ProgressMeter? fromCache = null;
-        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var gate = await _gates.EnterAsync(entry.Directory, cancellationToken).ConfigureAwait(false);
         try
         {
             using (await FileLocks.AcquireAsync(entry.LockPath, _options.LockTimeout, cancellationToken).ConfigureAwait(false))
@@ -857,7 +859,7 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
         }
         finally
         {
-            gate.Release();
+            gate.Dispose();
 
             // Past the entry's locks: however long the callback takes, it holds up no other call.
             fromCache?.Start(info.Size);
