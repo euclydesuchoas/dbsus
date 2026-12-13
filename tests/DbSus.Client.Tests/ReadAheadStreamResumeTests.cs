@@ -97,6 +97,39 @@ public sealed class ReadAheadStreamResumeTests
         await AssertNothingHeldAsync(pool, () => server.ActiveConnections);
     }
 
+    // The message sums up the failures in a row since the last progress, as the count does, and
+    // times them from the first of them: the drop before 1 MiB of progress is of an earlier
+    // sequence and is left out. The waits move the test's clock by 1 s each.
+    [Fact(Timeout = 30_000)]
+    public async Task RunOut_TheSummaryCoversTheFailuresInARowOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var content = Content(3_000_000, seed: 61);
+        var server = new FakeServer();
+        server.Add(FilePath, content);
+        server.FailNextTransferAfter(200_000);
+        server.FailNextTransferAfter(1_100_000);
+        server.FailNextTransferAfter(1000);
+        var now = TimeSpan.FromMinutes(5);
+        var retries = new Retries(1, (_, _) =>
+        {
+            now += TimeSpan.FromSeconds(1);
+            return Task.CompletedTask;
+        }, () => now);
+        using var pool = new ConnectionPool(server.Factory(), 1);
+        using var stream = await RemoteReadAheadStream.OpenAsync(pool, retries.Policy, Remote, Version(content.Length), ct);
+
+        var (data, failure) = ReadAll(stream, new Random(62));
+
+        AssertSameBytes(content.Take(1_301_000).ToArray(), data);
+        var exhausted = Assert.IsType<DatasusRetriesExhaustedException>(failure);
+        Assert.Equal(2, exhausted.Attempts);
+        Assert.Equal(
+            $"Streaming {FilePath} failed after 2 attempts: The connection failed during a transfer: Connection reset by the fake server. "
+            + "The 2 attempts took 1.0 s, waits between them included. Attempts 1 and 2 (transferring, 0.0 s each): the connection was lost.",
+            exhausted.Message);
+    }
+
     [Fact(Timeout = 30_000)]
     public async Task DropsInARowWithoutProgress_RunOut_AfterTheBytesBeforeThem()
     {
@@ -939,14 +972,19 @@ public sealed class ReadAheadStreamResumeTests
     {
         private readonly List<DatasusRetryInfo> _infos = [];
 
-        public Retries(int maxRetries, Func<TimeSpan, CancellationToken, Task>? delay = null) =>
-            Policy = new RetryPolicy(maxRetries, TimeSpan.FromMilliseconds(100), delay ?? ((_, _) => Task.CompletedTask), info =>
-            {
-                lock (_infos)
+        public Retries(int maxRetries, Func<TimeSpan, CancellationToken, Task>? delay = null, Func<TimeSpan>? clock = null) =>
+            Policy = new RetryPolicy(
+                maxRetries,
+                TimeSpan.FromMilliseconds(100),
+                delay ?? ((_, _) => Task.CompletedTask),
+                info =>
                 {
-                    _infos.Add(info);
-                }
-            });
+                    lock (_infos)
+                    {
+                        _infos.Add(info);
+                    }
+                },
+                clock);
 
         public RetryPolicy Policy { get; }
 

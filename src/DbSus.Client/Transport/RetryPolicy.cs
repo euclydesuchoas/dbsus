@@ -5,18 +5,45 @@ namespace DbSus.Client.Transport;
 /// <summary>
 /// Retries transient failures with exponential backoff, capped at 30 seconds; each wait is between
 /// half and all of its nominal delay (jitter). Missing files and permanent errors are never
-/// retried; cancellation stops at once.
+/// retried; cancellation stops at once. When the attempts run out, the message says how long they
+/// took and sums them up (see <see cref="AttemptLog"/>); <paramref name="clock"/> measures that
+/// time, and tests replace it.
 /// </summary>
 internal sealed class RetryPolicy(
     int maxRetries,
     TimeSpan initialDelay,
     Func<TimeSpan, CancellationToken, Task> delay,
-    Action<DatasusRetryInfo>? onRetry = null)
+    Action<DatasusRetryInfo>? onRetry = null,
+    Func<TimeSpan>? clock = null)
 {
     private static readonly TimeSpan MaxDelay = TimeSpan.FromSeconds(30);
     private readonly Random _random = new();
+    private readonly Func<TimeSpan> _clock = clock ?? MonotonicClock.Now;
 
     public int MaxRetries => maxRetries;
+
+    /// <summary>Gets the time of the policy's clock, for an operation that counts its own attempts.</summary>
+    public TimeSpan Now() => _clock();
+
+    /// <summary>
+    /// The exception for transient failures that persisted: it begins with the operation, the
+    /// number of attempts and the last failure, as it always has, and goes on with what
+    /// <paramref name="log"/> says of the attempts. An unexpected exception of the FTP library is
+    /// the inner exception itself, as it was thrown.
+    /// </summary>
+    internal static DatasusRetriesExhaustedException Exhausted(string operation, string remotePath, int attempts, TransientTransportException failure, AttemptLog log, TimeSpan elapsed)
+    {
+        var last = failure.Message;
+        var end = last.Length > 0 && last[last.Length - 1] is '.' or '!' or '?' ? string.Empty : ".";
+        return new DatasusRetriesExhaustedException(
+            $"{operation} failed after {attempts} {(attempts == 1 ? "attempt" : "attempts")}: {last}{end} {log.Describe(elapsed)}",
+            failure.ReplyCode,
+            failure.IsLibraryFailure ? failure.InnerException : failure)
+        {
+            RemotePath = remotePath,
+            Attempts = attempts,
+        };
+    }
 
     public Task<T> RunAsync<T>(string operation, string remotePath, Func<CancellationToken, Task<T>> action, CancellationToken cancellationToken) =>
         RunAsync(operation, remotePath, (_, token) => action(token), cancellationToken);
@@ -27,9 +54,12 @@ internal sealed class RetryPolicy(
     /// </summary>
     public async Task<T> RunAsync<T>(string operation, string remotePath, Func<int, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
+        var started = _clock();
+        AttemptLog? log = null;
         for (var attempt = 0; ; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            var attemptStarted = _clock();
             try
             {
                 return await action(attempt + 1, cancellationToken).ConfigureAwait(false);
@@ -37,17 +67,11 @@ internal sealed class RetryPolicy(
             catch (TransientTransportException exception)
             {
                 var attempts = attempt + 1;
+                var now = _clock();
+                (log ??= new AttemptLog()).Add(exception, now - attemptStarted);
                 if (attempt >= maxRetries)
                 {
-                    // An unexpected exception of the FTP library is reported itself, as it was thrown.
-                    throw new DatasusRetriesExhaustedException(
-                        $"{operation} failed after {attempts} {(attempts == 1 ? "attempt" : "attempts")}: {exception.Message}",
-                        exception.ReplyCode,
-                        exception.IsLibraryFailure ? exception.InnerException : exception)
-                    {
-                        RemotePath = remotePath,
-                        Attempts = attempts,
-                    };
+                    throw Exhausted(operation, remotePath, attempts, exception, log, now - started);
                 }
 
                 var wait = Backoff(attempt);

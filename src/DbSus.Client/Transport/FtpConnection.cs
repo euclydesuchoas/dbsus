@@ -11,9 +11,12 @@ namespace DbSus.Client.Transport;
 /// </summary>
 internal sealed class FtpConnectionFactory(DatasusClientOptions options) : IDatasusConnectionFactory
 {
+    // Shared by the connections of one client: whether data connections to its server worked.
+    private readonly DataConnectionHistory _dataConnections = new();
+
     public async Task<IDatasusConnection> ConnectAsync(CancellationToken cancellationToken)
     {
-        var connection = new FtpConnection(FtpSession.Create(options.Host, options.Port, CreateConfig(options)), options.Host, options.Port, options.ReadTimeout, options.ResumeOpenTimeout);
+        var connection = new FtpConnection(FtpSession.Create(options.Host, options.Port, CreateConfig(options)), options.Host, options.Port, options.ReadTimeout, options.ResumeOpenTimeout, _dataConnections);
         try
         {
             await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
@@ -51,12 +54,16 @@ internal sealed class FtpConnectionFactory(DatasusClientOptions options) : IData
 /// </summary>
 internal sealed class FtpStep
 {
-    private FtpStep(string description, int port, bool opensDataConnection)
+    private FtpStep(string name, string description, int port, bool opensDataConnection)
     {
+        Name = name;
         Description = description;
         Port = port;
         OpensDataConnection = opensDataConnection;
     }
+
+    /// <summary>Gets the step in a few words, without the path or the server, for the summary of the attempts.</summary>
+    public string Name { get; }
 
     public string Description { get; }
 
@@ -64,17 +71,21 @@ internal sealed class FtpStep
 
     public bool OpensDataConnection { get; }
 
-    public static FtpStep Connecting(string host, int port) => new($"connecting to {host}:{port}", port, opensDataConnection: false);
+    /// <summary>The name of a step that reads a transfer already open, which no <see cref="FtpStep"/> describes.</summary>
+    public const string Transferring = "transferring";
 
-    public static FtpStep Listing(string directory, string host, int port) => new($"listing {directory} on {host}:{port}", port, opensDataConnection: true);
+    public static FtpStep Connecting(string host, int port) => new("connecting", $"connecting to {host}:{port}", port, opensDataConnection: false);
 
-    public static FtpStep ReadingInfo(string path, string host, int port) => new($"reading the size and date of {path} on {host}:{port}", port, opensDataConnection: false);
+    public static FtpStep Listing(string directory, string host, int port) => new("listing", $"listing {directory} on {host}:{port}", port, opensDataConnection: true);
 
-    public static FtpStep OpeningForReading(string path, string host, int port) => new($"opening {path} for reading on {host}:{port}", port, opensDataConnection: true);
+    public static FtpStep ReadingInfo(string path, string host, int port) => new("reading the size and date", $"reading the size and date of {path} on {host}:{port}", port, opensDataConnection: false);
+
+    public static FtpStep OpeningForReading(string path, string host, int port) => new("opening the transfer", $"opening {path} for reading on {host}:{port}", port, opensDataConnection: true);
 }
 
-internal sealed class FtpConnection(FtpSession session, string host, int port, TimeSpan readTimeout, TimeSpan resumeOpenTimeout) : IDatasusConnection, IAbortableConnection
+internal sealed class FtpConnection(FtpSession session, string host, int port, TimeSpan readTimeout, TimeSpan resumeOpenTimeout, DataConnectionHistory? dataConnections = null) : IDatasusConnection, IAbortableConnection
 {
+    private readonly DataConnectionHistory _dataConnections = dataConnections ?? new DataConnectionHistory();
     private volatile bool _broken;
 
     public bool IsBroken => _broken;
@@ -119,9 +130,14 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
                 }
 
                 throw new TransientTransportException(
-                    $"FTP transport failure while {step.Description}: the server did not confirm the end of the listing (last reply: '{last.Code} {ServerText.Clean(last.Message)}'), so it is not used.");
+                    $"FTP transport failure while {step.Description}: the server did not confirm the end of the listing (last reply: '{last.Code} {ServerText.Clean(last.Message)}'), so it is not used.")
+                {
+                    Kind = TransientFailureKind.ListingUnconfirmed,
+                };
             }
 
+            // The data connection opened and the listing is whole.
+            _dataConnections.Succeeded();
             return
             [
                 .. items
@@ -162,7 +178,10 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
     }
 
     private static TransientTransportException Malformed(string command, string reply, string path) =>
-        new($"The server answered {command} for {path} with '{ServerText.Clean(reply.Trim())}', which is not a {(command == "SIZE" ? "size" : "time")}; the answer is not used.");
+        new($"The server answered {command} for {path} with '{ServerText.Clean(reply.Trim())}', which is not a {(command == "SIZE" ? "size" : "time")}; the answer is not used.")
+        {
+            Kind = TransientFailureKind.MalformedReply,
+        };
 
     // The client limits each read of the transfer itself (see ReadLimitStream). Opening a transfer
     // that resumes, from an offset beyond 0, has a limit of its own (see Resumption.OpenTimeout);
@@ -176,6 +195,7 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
             () => session.OpenReadAsync(path, offset, cancellationToken),
             cancellationToken,
             offset > 0 ? resumeOpenTimeout : null).ConfigureAwait(false);
+        _dataConnections.Succeeded();
         return new ReadLimitStream(stream, readTimeout, Abort);
     }
 
@@ -204,8 +224,23 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
 
     // Maps FluentFTP and socket failures to the transport contract: not found, transient, permanent.
     // connectCount reads how many times FluentFTP has opened the control connection: it reopens it
-    // by itself, in the middle of an operation, when it finds it closed.
-    internal static async Task<T> Translate<T>(FtpStep step, Func<int>? connectCount, Func<Task<T>> operation)
+    // by itself, in the middle of an operation, when it finds it closed. dataConnections says
+    // whether a data connection of this client worked before, for the hint of one that fails.
+    // Every transient failure that leaves names the step, for the summary of the attempts.
+    internal static async Task<T> Translate<T>(FtpStep step, Func<int>? connectCount, Func<Task<T>> operation, DataConnectionHistory? dataConnections = null)
+    {
+        try
+        {
+            return await TranslateFailures(step, connectCount, operation, dataConnections).ConfigureAwait(false);
+        }
+        catch (TransientTransportException exception) when (exception.Step is null)
+        {
+            exception.Step = step.Name;
+            throw;
+        }
+    }
+
+    private static async Task<T> TranslateFailures<T>(FtpStep step, Func<int>? connectCount, Func<Task<T>> operation, DataConnectionHistory? dataConnections)
     {
         var connectsBefore = connectCount?.Invoke() ?? 0;
         try
@@ -234,6 +269,7 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
                 original)
             {
                 IsLibraryFailure = true,
+                Kind = TransientFailureKind.LibraryFailure,
             };
         }
         catch (Exception exception) when (exception is FtpException or IOException or SocketException or TimeoutException
@@ -241,15 +277,20 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
                                           and not DatasusTransferException)
         {
             var reopened = connectCount is not null && connectCount() != connectsBefore;
-            var hint = ConnectionHint(step, exception, reopened);
+            var hint = ConnectionHint(step, exception, reopened, dataConnections?.SinceLastSuccess());
             var message = ServerText.Clean(exception.Message);
             var detail = hint.Length == 0 || (message.Length > 0 && message[message.Length - 1] is '.' or '!') ? message : message + ".";
-            throw new TransientTransportException($"FTP transport failure while {step.Description}: {detail}{hint}", exception);
+            throw new TransientTransportException($"FTP transport failure while {step.Description}: {detail}{hint}", exception)
+            {
+                Kind = KindOf(exception),
+            };
         }
     }
 
     // What is known about a failed connection attempt, without claiming which connection failed.
-    private static string ConnectionHint(FtpStep step, Exception exception, bool controlReopened)
+    // In a step with a data connection, whether one ever opened for this client tells a network
+    // that blocks the passive ports from a server that stopped answering.
+    private static string ConnectionHint(FtpStep step, Exception exception, bool controlReopened, TimeSpan? sinceDataConnection)
     {
         if (!IsConnectFailure(exception))
         {
@@ -261,11 +302,27 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
             return controlReopened ? " The control connection was reopened during this step and a connection attempt failed." : string.Empty;
         }
 
-        var possibleCause = $"a possible cause is a passive data connection being blocked (for example by a firewall or NAT that lets port {step.Port} through but not the server's passive ports)";
-        return controlReopened
-            ? $" The control connection was reopened during this step, so the connection attempt that failed may be the control connection or the passive data connection; {possibleCause}."
-            : $" The control connection was not reopened during this step; {possibleCause}.";
+        var control = controlReopened
+            ? "The control connection was reopened during this step, so the connection attempt that failed may be the control connection or the passive data connection."
+            : "The control connection was not reopened during this step.";
+        var data = sinceDataConnection is { } ago
+            ? $"This client last opened a data connection to this server {AttemptLog.Duration(ago)} ago, so a firewall or NAT that blocks the server's passive ports is an unlikely cause, unless the network changed since; the server may be slow or overloaded."
+            : $"This client has not opened a data connection to this server yet; a possible cause is a passive data connection being blocked (for example by a firewall or NAT that lets port {step.Port} through but not the server's passive ports).";
+        return $" {control} {data}";
     }
+
+    // How a failure of the FTP library or of the socket happened, from its type alone (and, for
+    // FluentFTP's connect failures, the fixed text that tells them apart; see IsConnectFailure).
+    private static TransientFailureKind KindOf(Exception exception) => exception switch
+    {
+        TimeoutException when IsConnectFailure(exception) => TransientFailureKind.ConnectTimedOut,
+        TimeoutException => TransientFailureKind.NoAnswer,
+        SocketException { SocketErrorCode: SocketError.ConnectionRefused } => TransientFailureKind.ConnectRefused,
+        SocketException { SocketErrorCode: SocketError.TimedOut } => TransientFailureKind.ConnectTimedOut,
+        SocketException socket when IsConnectFailure(socket) => TransientFailureKind.Unreachable,
+        IOException when IsConnectFailure(exception) => TransientFailureKind.ConnectFailed,
+        _ => TransientFailureKind.ConnectionLost,
+    };
 
     // FluentFTP 55 reports a failed TCP connect, for the control or the data connection alike, as a
     // TimeoutException ("Timed out trying to connect..."), a SocketException (e.g. refused), or an
@@ -300,7 +357,7 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
         {
             try
             {
-                var result = await Translate(step, connectCount, operation).ConfigureAwait(false);
+                var result = await Translate(step, connectCount, operation, _dataConnections).ConfigureAwait(false);
 
                 // The limit ran out just as the step ended: the connection is closed already.
                 if (expiry is { IsCancellationRequested: true } && !cancellationToken.IsCancellationRequested)
@@ -333,6 +390,8 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
         new($"FTP transport failure while {step.Description}: the server did not open the resumed transfer within {limit.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture)} s, so the connection was closed.", null, inner)
         {
             IsExpiredLimit = true,
+            Step = step.Name,
+            Kind = TransientFailureKind.ResumeNotOpened,
         };
 
     // A refused listing is never a missing file: FTP uses the same 550 for a folder that does not

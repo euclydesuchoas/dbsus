@@ -674,6 +674,10 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
     private static Exception EndedInsideHeader(RemotePath remote, long needed, long size) =>
         size >= needed
             ? new TransientTransportException($"The transfer of {remote.Relative} ended inside its header, which takes {needed} of its {size} bytes.")
+            {
+                Step = FtpStep.Transferring,
+                Kind = TransientFailureKind.EndedEarly,
+            }
             : new InvalidDataException($"{remote.Relative} ends inside its header.");
 
     // Reads from a network stream, reporting connection failures as transient (worth retrying).
@@ -687,9 +691,17 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
         catch (Exception exception) when (exception is IOException or SocketException or TimeoutException or FluentFTP.Exceptions.FtpException
                                           && exception is not TransientTransportException)
         {
-            throw new TransientTransportException($"The connection failed during a transfer: {ServerText.Clean(exception.Message)}", exception);
+            throw TransferFailed(exception);
         }
     }
+
+    // A read of a transfer that failed: stalled past the read timeout, or a connection that was lost.
+    internal static TransientTransportException TransferFailed(Exception exception) =>
+        new($"The connection failed during a transfer: {ServerText.Clean(exception.Message)}", exception)
+        {
+            Step = FtpStep.Transferring,
+            Kind = exception is TimeoutException ? TransientFailureKind.TransferStalled : TransientFailureKind.ConnectionLost,
+        };
 
     private static bool IsDbc(RemotePath remote) => string.Equals(Path.GetExtension(remote.Name), ".dbc", StringComparison.OrdinalIgnoreCase);
 
@@ -987,7 +999,11 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
                     sentTooMuch = true;
                     FileLocks.TryDelete(partialPath);
                     throw new TransientTransportException(
-                        $"The server sent more than the {info.Size} bytes of {remote.Relative} that it announced; the partial download was discarded.");
+                        $"The server sent more than the {info.Size} bytes of {remote.Relative} that it announced; the partial download was discarded.")
+                    {
+                        Step = FtpStep.Transferring,
+                        Kind = TransientFailureKind.TooMuchData,
+                    };
                 }
             }
             else
@@ -1000,7 +1016,11 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
             var length = new FileInfo(partialPath).Length;
             if (length != info.Size)
             {
-                throw new TransientTransportException($"Received {length} of {info.Size} bytes of {remote.Relative}.");
+                throw new TransientTransportException($"Received {length} of {info.Size} bytes of {remote.Relative}.")
+                {
+                    Step = FtpStep.Transferring,
+                    Kind = TransientFailureKind.EndedEarly,
+                };
             }
 
             // The file may have been republished while it was being transferred.

@@ -82,6 +82,12 @@ internal sealed class RemoteReadAheadStream : Stream
     // Told of each transfer that opens and of the bytes received; the pump's alone.
     private readonly ProgressMeter? _progress;
 
+    // The pump's alone: the failures of the attempts in a row, for the message when they run out;
+    // when the first of them started; and when the attempt under way started.
+    private AttemptLog? _failures;
+    private TimeSpan _sequenceStarted;
+    private TimeSpan _attemptStarted;
+
     // The pump, the consumer and each queued stop; the last of them to finish disposes _stop, which
     // must not be disposed while another of them still uses it.
     private int _owners = 2;
@@ -381,6 +387,7 @@ internal sealed class RemoteReadAheadStream : Stream
     private async Task PumpAsync()
     {
         var token = _stop.Token;
+        _attemptStarted = _retry.Now();
         var failures = 0;
         var lastFailureAt = _received;
         var delivered = false;
@@ -430,6 +437,7 @@ internal sealed class RemoteReadAheadStream : Stream
             var first = _onLease;
             for (var resume = _onLease; ; resume = true)
             {
+                _attemptStarted = _retry.Now();
                 try
                 {
                     if (resume)
@@ -444,10 +452,14 @@ internal sealed class RemoteReadAheadStream : Stream
                     if (end == TransferEnd.Excess)
                     {
                         // Not resumed: a server that sends more than the size may hold another version.
-                        throw Exhausted(
-                            _remote,
-                            new TransientTransportException($"The server sent more than the {_size} bytes of {_remote.Relative} that it announced; what came beyond them was not delivered."),
-                            Attempt());
+                        var excess = new TransientTransportException($"The server sent more than the {_size} bytes of {_remote.Relative} that it announced; what came beyond them was not delivered.")
+                        {
+                            Step = FtpStep.Transferring,
+                            Kind = TransientFailureKind.TooMuchData,
+                        };
+                        var attempts = Attempt();
+                        Record(excess, attempts);
+                        throw Exhausted(excess, attempts);
                     }
 
                     exact = end == TransferEnd.Exact;
@@ -461,9 +473,10 @@ internal sealed class RemoteReadAheadStream : Stream
                     resumptionFailedToOpen = (resumptionFailedToOpen && !newSequence && !_caughtUp) || _openingFailed;
                     _openingFailed = false;
                     _caughtUp = false;
+                    Record(failure, failures);
                     if (failures > _retry.MaxRetries)
                     {
-                        throw Exhausted(_remote, failure, failures);
+                        throw Exhausted(failure, failures);
                     }
 
                     CloseTransfer();
@@ -539,7 +552,7 @@ internal sealed class RemoteReadAheadStream : Stream
             var read = await ReadNetworkAsync(_source, _buffer, offset, count, token).ConfigureAwait(false);
             if (read == 0)
             {
-                throw new TransientTransportException($"Received {_received} of {_size} bytes of {_remote.Relative}.");
+                throw EndedEarly(_received);
             }
 
             Publish(read);
@@ -576,7 +589,7 @@ internal sealed class RemoteReadAheadStream : Stream
             var read = await ReadNetworkAsync(_source, scratch, 0, (int)Math.Min(scratch.Length, _toDrop), token).ConfigureAwait(false);
             if (read == 0)
             {
-                throw new TransientTransportException($"Received {_received - _toDrop} of {_size} bytes of {_remote.Relative}.");
+                throw EndedEarly(_received - _toDrop);
             }
 
             _toDrop -= read;
@@ -714,7 +727,8 @@ internal sealed class RemoteReadAheadStream : Stream
         switch (exception)
         {
             case TransientTransportException transient:
-                return Exhausted(_remote, transient, attempts);
+                Record(transient, attempts);
+                return Exhausted(transient, attempts);
             case DatasusTransferException transfer:
                 Stamp(transfer, _remote, attempts);
                 return transfer;
@@ -813,19 +827,36 @@ internal sealed class RemoteReadAheadStream : Stream
         catch (Exception exception) when (exception is IOException or SocketException or TimeoutException or FluentFTP.Exceptions.FtpException
                                           && exception is not TransientTransportException)
         {
-            throw new TransientTransportException($"The connection failed during a transfer: {ServerText.Clean(exception.Message)}", exception);
+            throw DatasusClient.TransferFailed(exception);
         }
     }
 
+    private TransientTransportException EndedEarly(long received) =>
+        new($"Received {received} of {_size} bytes of {_remote.Relative}.")
+        {
+            Step = FtpStep.Transferring,
+            Kind = TransientFailureKind.EndedEarly,
+        };
+
     internal static string Operation(RemotePath remote) => $"Streaming {remote.Relative}";
 
-    // As the retry policy reports a transient failure after its last attempt.
-    private static DatasusRetriesExhaustedException Exhausted(RemotePath remote, TransientTransportException exception, int attempts) =>
-        new($"{Operation(remote)} failed after {attempts} {(attempts == 1 ? "attempt" : "attempts")}: {exception.Message}", exception.ReplyCode, exception.IsLibraryFailure ? exception.InnerException : exception)
+    // Records the failure of the attempt under way, the number `attempts` in its sequence: the
+    // first of a sequence starts a new log, so the summary, as the count, covers the failures in a
+    // row since the last progress, and its time runs from the start of the first of them.
+    private void Record(TransientTransportException failure, int attempts)
+    {
+        if (attempts == 1 || _failures is null)
         {
-            RemotePath = remote.Relative,
-            Attempts = attempts,
-        };
+            _failures = new AttemptLog();
+            _sequenceStarted = _attemptStarted;
+        }
+
+        _failures.Add(failure, _retry.Now() - _attemptStarted);
+    }
+
+    // As the retry policy reports a transient failure after its last attempt.
+    private DatasusRetriesExhaustedException Exhausted(TransientTransportException failure, int attempts) =>
+        RetryPolicy.Exhausted(Operation(_remote), _remote.Relative, attempts, failure, _failures!, _retry.Now() - _sequenceStarted);
 
     private static void Stamp(DatasusTransferException exception, RemotePath remote, int attempts)
     {

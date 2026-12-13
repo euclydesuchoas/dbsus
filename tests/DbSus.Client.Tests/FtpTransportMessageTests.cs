@@ -38,7 +38,8 @@ public sealed class FtpTransportMessageTests : IDisposable
 
         Assert.StartsWith("Listing /X failed after 1 attempt: ", exception.Message, StringComparison.Ordinal);
         Assert.Contains($"while listing /dissemin/publicos/X on 127.0.0.1:{_server.Port}: ", exception.Message, StringComparison.Ordinal);
-        Assert.Contains("The control connection was not reopened during this step; a possible cause is a passive data connection being blocked", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("The control connection was not reopened during this step. This client has not opened a data connection to this server yet; a possible cause is a passive data connection being blocked", exception.Message, StringComparison.Ordinal);
+        Assert.Matches(@"\(for example by a firewall or NAT that lets port [0-9]+ through but not the server's passive ports\)\. The attempt took [0-9]+(\.[0-9])? (s|min)[^.]*\.$", exception.Message);
         Assert.Contains("PASV", _server.Commands);
         Assert.DoesNotContain("EPSV", _server.Commands);
     }
@@ -55,6 +56,41 @@ public sealed class FtpTransportMessageTests : IDisposable
         Assert.Contains("a possible cause is a passive data connection being blocked", exception.Message, StringComparison.Ordinal);
         Assert.Contains("PASV", _server.Commands);
         Assert.DoesNotContain("EPSV", _server.Commands);
+    }
+
+    // A listing over a data connection works, then the data connections fail: the message says
+    // that one opened before, which points away from a firewall that blocks the passive ports.
+    [Fact]
+    public async Task ListingDataConnectionFails_AfterOneWorked_SaysWhenTheLastOneOpened()
+    {
+        _server.Listing = [LoopbackFtpServer.FileLine("A.dbc", 10)];
+        using var client = Client();
+        Assert.Single(await client.ListAsync("/A", Ct));
+        _server.Listing = null;
+
+        var exception = await Assert.ThrowsAsync<DatasusRetriesExhaustedException>(() => client.ListAsync("/B", Ct));
+
+        Assert.Contains($"while listing /dissemin/publicos/B on 127.0.0.1:{_server.Port}: ", exception.Message, StringComparison.Ordinal);
+        Assert.Contains("The control connection was not reopened during this step. This client last opened a data connection to this server ", exception.Message, StringComparison.Ordinal);
+        Assert.Contains(" ago, so a firewall or NAT that blocks the server's passive ports is an unlikely cause, unless the network changed since; the server may be slow or overloaded.", exception.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("has not opened a data connection", exception.Message, StringComparison.Ordinal);
+    }
+
+    // Every attempt fails at the data connection of the listing: the summary groups them, with the
+    // step and the kind of failure. The kind depends on the system (refused, or no answer where it
+    // is slow to refuse), the durations on the clock: neither is asserted.
+    [Fact]
+    public async Task ListingDataConnectionFails_AtEveryAttempt_SumsThemUp()
+    {
+        using var client = Client(maxRetries: 2);
+
+        var exception = await Assert.ThrowsAsync<DatasusRetriesExhaustedException>(() => client.ListAsync("/X", Ct));
+
+        Assert.StartsWith("Listing /X failed after 3 attempts: ", exception.Message, StringComparison.Ordinal);
+        Assert.Contains(" The 3 attempts took ", exception.Message, StringComparison.Ordinal);
+        Assert.Matches(
+            @", waits between them included\. Attempts? 1 .*\(listing, [^)]*\): (a connection attempt (was refused|got no answer in time)|no connection could be made \(the name did not resolve, or every address failed\))\.$",
+            exception.Message);
     }
 
     // The server lists EPSV and refuses it: the client never asks for it (PASVEX sends PASV), so it
@@ -134,11 +170,12 @@ public sealed class FtpTransportMessageTests : IDisposable
         }
     }
 
-    private DatasusClient Client(int? port = null) => new(new DatasusClientOptions
+    private DatasusClient Client(int? port = null, int maxRetries = 0) => new(new DatasusClientOptions
     {
         Host = "127.0.0.1",
         Port = port ?? _server.Port,
-        MaxRetries = 0,
+        MaxRetries = maxRetries,
+        InitialRetryDelay = TimeSpan.FromMilliseconds(10),
         ConnectTimeout = TimeSpan.FromSeconds(1),
         ReadTimeout = TimeSpan.FromSeconds(5),
     });

@@ -74,6 +74,7 @@ internal sealed class TransientTransportException : IOException
         : base(message, innerException)
     {
         ReplyCode = replyCode;
+        Kind = replyCode is null ? TransientFailureKind.Other : TransientFailureKind.Reply;
     }
 
     /// <summary>Gets the FTP reply code (4xx), or null for a dropped connection or a timeout.</summary>
@@ -87,4 +88,13 @@ internal sealed class TransientTransportException : IOException
 
     /// <summary>Gets or sets a value indicating whether the failure is a step that ran out of its own time limit.</summary>
     public bool IsExpiredLimit { get; set; }
+
+    /// <summary>
+    /// Gets or sets what the attempt was doing, in a few words (<c>connecting</c>, <c>listing</c>,
+    /// <c>transferring</c>), for the summary of the attempts; <see langword="null"/> when unknown.
+    /// </summary>
+    public string? Step { get; set; }
+
+    /// <summary>Gets or sets how the failure happened, for the summary of the attempts.</summary>
+    public TransientFailureKind Kind { get; set; }
 }
