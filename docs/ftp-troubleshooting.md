@@ -49,7 +49,7 @@ Listing /SIM/CID10/DORES failed after 3 attempts: FTP transport failure while co
 The message has three parts:
 
 - **The beginning,** as in earlier versions: the operation, the number of attempts and the last failure, with its step, host and port and, for a connection that could not be made, what is known about it (see Two connections, above, and Data connections that worked before, below).
-- **The time:** from the start of the first attempt to the end of the last, the waits between them included. With a single attempt (`MaxRetries` = 0) it reads `The attempt took 4.6 s.`
+- **The time:** from the start of the first attempt to the end of the last, the waits between them included; reading without a download counts it from the last data received instead, and says so (see Transfers, downloads, reading without a download, and permanent failures, below). With a single attempt (`MaxRetries` = 0) it reads `The attempt took 4.6 s.`
 - **The attempts,** when there was more than one. Attempts in a row that were in the same step and failed the same way make one group, with the step, how long each one took (one value with `each`, or the shortest and the longest), and how it failed. The steps are `connecting`, `listing`, `reading the size and date`, `opening the transfer` and `transferring`. Past six groups, the message shows the first three and the last three, and a sentence such as `Attempts 4 to 18 are not shown here.` says which are left out.
 
 The summary of the attempts holds no text from the server or from the FTP library: only the step, the kind of failure, a reply code of three digits and the durations. The full text of each failure is in `OnRetry`, as it happens, and the last one is at the beginning of the message. `InnerException` and `FtpReplyCode` are those of the last failure.
@@ -59,14 +59,14 @@ The summary of the attempts holds no text from the server or from the FTP librar
 | The message says | What it suggests |
 |---|---|
 | `a connection attempt got no answer in time` | About `ConnectTimeout` per attempt: nothing answered. The server is down or overloaded, a firewall drops the packets on the way, or `Host` is wrong. |
-| `a connection attempt was refused` | About 0 s: the host answered that nothing listens on that port, or a firewall rejects the connection. Check `Port`. |
+| `a connection attempt was refused` | About 0 s. In `connecting`, the host answered that nothing listens on that port, or a firewall rejects the connection: check `Port`. In `listing` or `opening the transfer`, it is the passive data connection that was refused: see Data connections that worked before, below, for whether a blocked passive connection is the likely cause. |
 | `no connection could be made (the name did not resolve, or every address failed)` | Usually about 0 s: check `Host`, the name resolution (DNS) and the network. |
 | `the server or its network could not be reached` | The network has no route to the server. |
-| `the server did not answer in time` | About `ReadTimeout`: a command got no reply. With FluentFTP 55.0.0 on .NET 10, a control connection that the server closed or reset in the middle of a command showed this way too, against a local test server. |
+| `the server did not answer in time` | About `ReadTimeout`: a command got no reply. In tests against a local server, FluentFTP 55.0.0 on .NET 10 also reported this way a control connection that the server closed or reset in the middle of a command; that is how FluentFTP reports it, and it may change with its version. |
 | `the connection was lost` | The connection was reset or closed, by the server or by something on the way. |
 | `the connection failed` | The client cannot tell how: the error has a text it does not recognize. The full text is in `OnRetry` and, for the last attempt, at the beginning of the message. |
 | `the server answered 421` (or another 4xx code) | A temporary refusal of the server, for example too many connections. |
-| `the FTP library failed unexpectedly` | FluentFTP threw an exception that it is not meant to throw. FluentFTP 55.0.0 does it for a listing on a control connection that the server closed while it was idle (and, on .NET Framework, for one that the server reset in the middle of a listing); the next attempt takes another connection, and usually works. |
+| `the FTP library failed unexpectedly` | FluentFTP threw an exception that it is not meant to throw. In tests against a local server, FluentFTP 55.0.0 did it for a listing on a control connection that the server closed while it was idle (and, on .NET Framework, for one that the server reset in the middle of a listing); that is how FluentFTP behaves, and it may change with its version. The next attempt takes another connection, and usually works. |
 | `the server did not confirm the end of the listing` | The listing came without its final reply (see A known limit of listings, below). |
 | `the server's answer could not be read` | The reply to `SIZE` or `MDTM` was not a size or a time. |
 | `the resumed transfer did not open in time` | The 5-second limit for opening a transfer that resumes ran out (see Time, above). |
