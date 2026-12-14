@@ -57,6 +57,29 @@ public class EntryGatesTests
         Assert.Equal(0, gates.Count);
     }
 
+    // A wait that is canceled while another call waits for the same key: the gate stays for the
+    // one still waiting, which gets it when the holder leaves, and nothing is left at the end.
+    [Fact]
+    public async Task CanceledWait_WhileAnotherWaits_LeavesTheGateToIt()
+    {
+        var gates = new EntryGates();
+        var holder = await gates.EnterAsync("entry", Ct);
+        using var cancellation = new CancellationTokenSource();
+        var canceled = gates.EnterAsync("entry", cancellation.Token);
+        var waiting = gates.EnterAsync("ENTRY", Ct);
+
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => canceled);
+        Assert.False(waiting.IsCompleted);
+        Assert.Equal(1, gates.Count);
+
+        holder.Dispose();
+        (await waiting).Dispose();
+
+        Assert.Equal(0, gates.Count);
+    }
+
     [Fact]
     public async Task DisposingTwice_ReleasesOnce()
     {
