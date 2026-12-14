@@ -9,10 +9,16 @@ All notable changes to this project are documented in this file. The format foll
 ### Changed
 
 - `DbSus.Client`: reading without a download is marked experimental with `[Experimental("DBSUS001")]`: `OpenStreamingReaderAsync` (its four overloads) and `OpenNationalStreamingReaderAsync`. Code that calls them no longer compiles until it suppresses DBSUS001, with `<NoWarn>$(NoWarn);DBSUS001</NoWarn>` in the project file or `#pragma warning disable DBSUS001` in the code. Their behavior did not change. They stay experimental in 1.0.0, outside its compatibility promise, and become stable in a later 1.x minor version; what that takes, and the compilers that show the mark, are in [experimental features](https://github.com/euclydesuchoas/dbsus/blob/main/docs/experimental.md). `DatasusProgressStage.Streaming` is not marked.
+- `DbSus.Client`: when the attempts run out, the message of `DatasusRetriesExhaustedException` also says how long they took, the waits included, and how each one failed, by groups of attempts in a row that failed the same way in the same step; an attempt that failed in a transfer is timed from the last data it received. When a data connection cannot be made, the message says whether the client had opened one to the server before, and how long ago, instead of always giving a firewall or NAT as a possible cause. The beginning of the message did not change, nor did `InnerException` and `FtpReplyCode`, which are those of the last failure. How to read it is in [FTP troubleshooting](https://github.com/euclydesuchoas/dbsus/blob/main/docs/ftp-troubleshooting.md). The wording of the messages is not part of the contract: to decide what to do, use the type of the exception and `FtpReplyCode`.
 
 ### Fixed
 
 - `DbfHeader.Fields` (`DbSus`) and `DatasusTableInfo.Parts` (`DbSus.Client`) are read-only collections now. A cast to `List<T>` or to an array let code change them, and a table changed that way was then read by `OpenReaderAsync(table)` and `OpenStreamingReaderAsync(table)`; that cast now fails, and so does a change through `IList<T>` (`NotSupportedException`). Their declared type, `IReadOnlyList<T>`, did not change.
+- `DbSus.Client`: a `DatasusClient` with a cache kept a lock object for every cache entry it had downloaded or read, for as long as it lived, so a client shared by an application for a long time grew with every file. It now keeps one only while a call uses the entry.
+
+### Notes
+
+- `DbSus.Client`: the documentation of `DatasusRetriesExhaustedException`, `DatasusRequestRefusedException` and `DatasusRetryInfo.Exception` now says that the type of the inner exception is not part of the contract and that, to decide what to do, `FtpReplyCode` is the one to use; the message is for people and logs. The summaries of the two exceptions are shorter, with the details in their remarks.
 
 ## [0.1.0-preview.8] - 2026-11-30
 
