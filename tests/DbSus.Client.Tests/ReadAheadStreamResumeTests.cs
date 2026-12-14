@@ -126,7 +126,7 @@ public sealed class ReadAheadStreamResumeTests
         Assert.Equal(2, exhausted.Attempts);
         Assert.Equal(
             $"Streaming {FilePath} failed after 2 attempts: The connection failed during a transfer: Connection reset by the fake server. "
-            + "The 2 attempts took 1.0 s, waits between them included. Attempts 1 and 2 (transferring, 0.0 s each): the connection was lost.",
+            + "The 2 attempts took 1.0 s, waits between them included. Attempts 1 and 2 (transferring, 0.0 s without data each): the connection was lost.",
             exhausted.Message);
     }
 

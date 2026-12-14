@@ -103,6 +103,19 @@ internal sealed class FakeServer
     /// </summary>
     public Task? DropWaitsFor { get; set; }
 
+    /// <summary>
+    /// Gets or sets what a transfer that drops (see <see cref="FailNextTransferAfter"/>) throws, in
+    /// place of the IOException of a reset: a test can make it a read timeout, and move its own
+    /// clock first. <see langword="null"/> for the reset.
+    /// </summary>
+    public Func<Exception>? DropFailure { get; set; }
+
+    /// <summary>
+    /// Gets or sets what runs after each read of a transfer that serves bytes of the file, so that a
+    /// test can move its own clock while data arrives. <see langword="null"/> for nothing.
+    /// </summary>
+    public Action? ChunkServed { get; set; }
+
     public static DateTime Time(int minute) => new(2025, 8, 8, 12, minute, 0, DateTimeKind.Utc);
 
     public void Add(string relativePath, byte[] content, DateTime? modifiedUtc = null) =>
@@ -325,7 +338,7 @@ internal sealed class FakeServer
             if (failAfter is { } limit && _served >= limit)
             {
                 server.DropWaitsFor?.Wait(60_000, CancellationToken.None);
-                throw new IOException("Connection reset by the fake server.");
+                throw server.DropFailure?.Invoke() ?? new IOException("Connection reset by the fake server.");
             }
 
             var available = (int)Math.Min(Math.Min(count, server.MaxChunk), content.Length - _position);
@@ -362,6 +375,7 @@ internal sealed class FakeServer
             _position += available;
             _served += available;
             Interlocked.Add(ref server._bytesServed, available);
+            server.ChunkServed?.Invoke();
             return available;
         }
 

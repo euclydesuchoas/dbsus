@@ -58,14 +58,15 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
         Func<TimeSpan, CancellationToken, Task>? delay,
         Func<string, long?>? freeSpace,
         Func<DateTime>? utcNow,
-        string? temporaryDirectory)
+        string? temporaryDirectory,
+        Func<TimeSpan>? retryClock = null)
     {
         _options = Copy(options ?? new DatasusClientOptions());
         _options.Validate();
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
         _freeSpace = freeSpace ?? FreeSpace;
         _pool = new ConnectionPool(connections ?? new FtpConnectionFactory(_options), _options.MaxConnections);
-        _retry = new RetryPolicy(_options.MaxRetries, _options.InitialRetryDelay, delay ?? ((wait, token) => Task.Delay(wait, token)), _options.OnRetry);
+        _retry = new RetryPolicy(_options.MaxRetries, _options.InitialRetryDelay, delay ?? ((wait, token) => Task.Delay(wait, token)), _options.OnRetry, retryClock);
         _cache = _options.CacheDirectory is null ? null : new CacheStore(_options.CacheDirectory, _options.MaxCacheSizeBytes, _utcNow);
         _temp = new TempStore(temporaryDirectory ?? TempStore.DefaultDirectory, _utcNow);
     }
@@ -258,14 +259,15 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
             // The lease is not kept: aborting a transfer may leave the connection unusable.
             using var lease = await _pool.AcquireAsync(token).ConfigureAwait(false);
             var needed = 32;
+            var watch = new DataWatch(_retry.Now);
             using (var stream = await lease.Connection.OpenReadAsync(remote.Full, 0, token).ConfigureAwait(false))
             {
                 try
                 {
-                    var prefix = await ReadExactlyAsync(stream, 32, remote, token).ConfigureAwait(false);
+                    var prefix = await ReadExactlyAsync(stream, 32, remote, watch, token).ConfigureAwait(false);
                     var headerLength = prefix[8] | (prefix[9] << 8);
                     needed = Math.Max(32, headerLength);
-                    var rest = headerLength > 32 ? await ReadExactlyAsync(stream, headerLength - 32, remote, token).ConfigureAwait(false) : [];
+                    var rest = headerLength > 32 ? await ReadExactlyAsync(stream, headerLength - 32, remote, watch, token).ConfigureAwait(false) : [];
                     return (byte[])[.. prefix, .. rest];
                 }
                 catch (InvalidDataException)
@@ -276,7 +278,7 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
 
             // The transfer ended inside the header: the size, asked once it is closed, tells why.
             var info = await lease.Connection.GetInfoAsync(remote.Full, token).ConfigureAwait(false);
-            throw EndedInsideHeader(remote, needed, info.Size);
+            throw EndedInsideHeader(remote, needed, info.Size, watch);
         }, cancellationToken).ConfigureAwait(false);
         return DbfHeader.Read(new MemoryStream(bytes));
     }
@@ -650,13 +652,13 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
         }
     }
 
-    private static async Task<byte[]> ReadExactlyAsync(Stream stream, int count, RemotePath remote, CancellationToken cancellationToken)
+    private static async Task<byte[]> ReadExactlyAsync(Stream stream, int count, RemotePath remote, DataWatch watch, CancellationToken cancellationToken)
     {
         var buffer = new byte[count];
         var total = 0;
         while (total < count)
         {
-            var read = await ReadNetworkAsync(stream, buffer, total, count - total, cancellationToken).ConfigureAwait(false);
+            var read = await ReadNetworkAsync(stream, buffer, total, count - total, watch, cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
                 throw new InvalidDataException($"{remote.Relative} ends inside its header.");
@@ -671,37 +673,47 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
     // A transfer that ended inside the header, before the `needed` bytes it takes: cut short when the
     // file has them, a transient failure as any transfer that ends early, and invalid only when the
     // file really ends inside its header.
-    private static Exception EndedInsideHeader(RemotePath remote, long needed, long size) =>
+    private static Exception EndedInsideHeader(RemotePath remote, long needed, long size, DataWatch watch) =>
         size >= needed
-            ? new TransientTransportException($"The transfer of {remote.Relative} ended inside its header, which takes {needed} of its {size} bytes.")
+            ? watch.Stamp(new TransientTransportException($"The transfer of {remote.Relative} ended inside its header, which takes {needed} of its {size} bytes.")
             {
                 Step = FtpStep.Transferring,
                 Kind = TransientFailureKind.EndedEarly,
-            }
+            })
             : new InvalidDataException($"{remote.Relative} ends inside its header.");
 
-    // Reads from a network stream, reporting connection failures as transient (worth retrying).
+    // Reads from a network stream, reporting connection failures as transient (worth retrying), and
+    // telling the watch when data arrives.
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1835", Justification = "net472 and netstandard2.0 have no Memory-based Stream overloads.")]
-    private static async Task<int> ReadNetworkAsync(Stream stream, byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    private static async Task<int> ReadNetworkAsync(Stream stream, byte[] buffer, int offset, int count, DataWatch watch, CancellationToken cancellationToken)
     {
+        int read;
         try
         {
-            return await stream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+            read = await stream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or SocketException or TimeoutException or FluentFTP.Exceptions.FtpException
                                           && exception is not TransientTransportException)
         {
-            throw TransferFailed(exception);
+            throw TransferFailed(exception, watch);
         }
+
+        if (read > 0)
+        {
+            watch.Received();
+        }
+
+        return read;
     }
 
-    // A read of a transfer that failed: stalled past the read timeout, or a connection that was lost.
-    internal static TransientTransportException TransferFailed(Exception exception) =>
-        new($"The connection failed during a transfer: {ServerText.Clean(exception.Message)}", exception)
+    // A read of a transfer that failed: stalled past the read timeout, or a connection that was
+    // lost; timed from the last data that the watch saw.
+    internal static TransientTransportException TransferFailed(Exception exception, DataWatch watch) =>
+        watch.Stamp(new($"The connection failed during a transfer: {ServerText.Clean(exception.Message)}", exception)
         {
             Step = FtpStep.Transferring,
             Kind = exception is TimeoutException ? TransientFailureKind.TransferStalled : TransientFailureKind.ConnectionLost,
-        };
+        });
 
     private static bool IsDbc(RemotePath remote) => string.Equals(Path.GetExtension(remote.Name), ".dbc", StringComparison.OrdinalIgnoreCase);
 
@@ -967,6 +979,8 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
                 await EnsureSameVersionAsync(lease, remote, info, partialPath, token).ConfigureAwait(false);
             }
 
+            var watch = new DataWatch(_retry.Now);
+
             // A partial file, from an earlier attempt or another process, is resumed with REST. Only
             // after a resumption failed to open is it downloaded again from byte 0, without REST:
             // when it is small (that costs less than another resumption that may fail too), or on
@@ -990,7 +1004,7 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
                 {
                     resumptionFailedToOpen &= !startsOver;
                     meter?.Start(offset, offset);
-                    more = await CopyAtMostAsync(source, target, info.Size - offset, meter, offset, token).ConfigureAwait(false);
+                    more = await CopyAtMostAsync(source, target, info.Size - offset, meter, offset, watch, token).ConfigureAwait(false);
                 }
 
                 if (more)
@@ -998,12 +1012,12 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
                     // What came beyond the size was never written; the connection is not reused.
                     sentTooMuch = true;
                     FileLocks.TryDelete(partialPath);
-                    throw new TransientTransportException(
+                    throw watch.Stamp(new TransientTransportException(
                         $"The server sent more than the {info.Size} bytes of {remote.Relative} that it announced; the partial download was discarded.")
                     {
                         Step = FtpStep.Transferring,
                         Kind = TransientFailureKind.TooMuchData,
-                    };
+                    });
                 }
             }
             else
@@ -1016,11 +1030,11 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
             var length = new FileInfo(partialPath).Length;
             if (length != info.Size)
             {
-                throw new TransientTransportException($"Received {length} of {info.Size} bytes of {remote.Relative}.")
+                throw watch.Stamp(new TransientTransportException($"Received {length} of {info.Size} bytes of {remote.Relative}.")
                 {
                     Step = FtpStep.Transferring,
                     Kind = TransientFailureKind.EndedEarly,
-                };
+                });
             }
 
             // The file may have been republished while it was being transferred.
@@ -1048,13 +1062,13 @@ public sealed partial class DatasusClient : IDisposable, IAsyncDisposable
     // beyond what remains, to tell an exact end from a server that sends too much; that byte, and
     // anything after it, is never written. The meter counts from `done`, the bytes the target had.
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Performance", "CA1835", Justification = "net472 and netstandard2.0 have no Memory-based Stream overloads.")]
-    private static async Task<bool> CopyAtMostAsync(Stream source, Stream target, long remaining, ProgressMeter? meter, long done, CancellationToken cancellationToken)
+    private static async Task<bool> CopyAtMostAsync(Stream source, Stream target, long remaining, ProgressMeter? meter, long done, DataWatch watch, CancellationToken cancellationToken)
     {
         var buffer = new byte[81920];
         while (true)
         {
             var count = (int)Math.Min(buffer.Length, remaining + 1);
-            var read = await ReadNetworkAsync(source, buffer, 0, count, cancellationToken).ConfigureAwait(false);
+            var read = await ReadNetworkAsync(source, buffer, 0, count, watch, cancellationToken).ConfigureAwait(false);
             if (read == 0)
             {
                 return false;

@@ -97,4 +97,11 @@ internal sealed class TransientTransportException : IOException
 
     /// <summary>Gets or sets how the failure happened, for the summary of the attempts.</summary>
     public TransientFailureKind Kind { get; set; }
+
+    /// <summary>
+    /// Gets or sets when data last arrived in the transfer that failed, by the clock of the retry
+    /// policy (see <see cref="DataWatch"/>); <see langword="null"/> when no data arrived, or the
+    /// failure is not in a transfer. The attempt is then timed from there, not from its start.
+    /// </summary>
+    public TimeSpan? LastDataAt { get; set; }
 }

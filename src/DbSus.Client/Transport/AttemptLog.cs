@@ -52,20 +52,26 @@ internal sealed class AttemptLog
     }
 
     /// <summary>
-    /// Says how long the attempts took in all (<paramref name="elapsed"/>, from the start of the
-    /// first to the end of the last, the waits between them included) and, for more than one
-    /// attempt, what each group of them was doing and how it failed.
+    /// Says how long the attempts took in all (<paramref name="elapsed"/>, to the end of the last,
+    /// the waits between them included) and, for more than one attempt, what each group of them
+    /// was doing and how it failed. <paramref name="elapsed"/> counts from the start of the first
+    /// attempt, or, when <paramref name="fromLastData"/>, from the last data that the first one
+    /// received before it failed, and the text says so. An attempt that failed in a transfer is
+    /// timed from its last data, if any came, and the text says that its time is without data.
     /// </summary>
-    public string Describe(TimeSpan elapsed)
+    public string Describe(TimeSpan elapsed, bool fromLastData = false)
     {
         if (Attempts <= 1)
         {
-            return $"The attempt took {Duration(elapsed)}.";
+            return fromLastData
+                ? $"The attempt took {Duration(elapsed)}, counted from the last data received before it failed."
+                : $"The attempt took {Duration(elapsed)}.";
         }
 
         var text = new StringBuilder();
         text.Append("The ").Append(Attempts.ToString(CultureInfo.InvariantCulture)).Append(" attempts took ")
-            .Append(Duration(elapsed)).Append(", waits between them included.");
+            .Append(Duration(elapsed))
+            .Append(fromLastData ? ", counted from the last data received before the first of them failed, waits between them included." : ", waits between them included.");
         foreach (var group in _first)
         {
             text.Append(' ').Append(group.Describe());
@@ -164,11 +170,15 @@ internal sealed class AttemptLog
         }
 
         // "Attempts 2 to 5 (connecting, 30.0 s each): a connection attempt got no answer in time."
+        // In a transfer, the time is since the last data: "(transferring, 30.0 s without data)".
         public string Describe()
         {
             var shortest = Duration(Shortest);
             var longest = Duration(Longest);
-            var time = shortest == longest ? (First == Last ? shortest : shortest + " each") : shortest + " to " + longest;
+            var withoutData = Step == FtpStep.Transferring ? " without data" : string.Empty;
+            var time = shortest == longest
+                ? shortest + withoutData + (First == Last ? string.Empty : " each")
+                : shortest + " to " + longest + withoutData;
             var which = First == Last
                 ? "Attempt " + First.ToString(CultureInfo.InvariantCulture)
                 : "Attempts " + First.ToString(CultureInfo.InvariantCulture) + (Last == First + 1 ? " and " : " to ") + Last.ToString(CultureInfo.InvariantCulture);

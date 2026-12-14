@@ -82,10 +82,13 @@ internal sealed class RemoteReadAheadStream : Stream
     // Told of each transfer that opens and of the bytes received; the pump's alone.
     private readonly ProgressMeter? _progress;
 
-    // The pump's alone: the failures of the attempts in a row, for the message when they run out;
-    // when the first of them started; and when the attempt under way started.
+    // The pump's alone: when data last arrived; the failures of the attempts in a row, for the
+    // message when they run out; when the first of them is timed from, and whether that is its
+    // last data; and when the attempt under way started.
+    private readonly DataWatch _data;
     private AttemptLog? _failures;
     private TimeSpan _sequenceStarted;
+    private bool _sequenceFromData;
     private TimeSpan _attemptStarted;
 
     // The pump, the consumer and each queued stop; the last of them to finish disposes _stop, which
@@ -140,6 +143,7 @@ internal sealed class RemoteReadAheadStream : Stream
         _lease = lease;
         _source = source;
         _retry = retry;
+        _data = new DataWatch(retry.Now);
         _remote = remote;
         _expected = expected;
         _size = expected.Size;
@@ -452,11 +456,11 @@ internal sealed class RemoteReadAheadStream : Stream
                     if (end == TransferEnd.Excess)
                     {
                         // Not resumed: a server that sends more than the size may hold another version.
-                        var excess = new TransientTransportException($"The server sent more than the {_size} bytes of {_remote.Relative} that it announced; what came beyond them was not delivered.")
+                        var excess = _data.Stamp(new TransientTransportException($"The server sent more than the {_size} bytes of {_remote.Relative} that it announced; what came beyond them was not delivered.")
                         {
                             Step = FtpStep.Transferring,
                             Kind = TransientFailureKind.TooMuchData,
-                        };
+                        });
                         var attempts = Attempt();
                         Record(excess, attempts);
                         throw Exhausted(excess, attempts);
@@ -549,7 +553,7 @@ internal sealed class RemoteReadAheadStream : Stream
         while (_received < _size)
         {
             var (offset, count) = await ReserveAsync((int)Math.Min(ChunkSize, _size - _received), token).ConfigureAwait(false);
-            var read = await ReadNetworkAsync(_source, _buffer, offset, count, token).ConfigureAwait(false);
+            var read = await ReadNetworkAsync(_source, _buffer, offset, count, _data, token).ConfigureAwait(false);
             if (read == 0)
             {
                 throw EndedEarly(_received);
@@ -562,7 +566,7 @@ internal sealed class RemoteReadAheadStream : Stream
 
         try
         {
-            return await ReadNetworkAsync(_source, new byte[1], 0, 1, token).ConfigureAwait(false) == 0 ? TransferEnd.Exact : TransferEnd.Excess;
+            return await ReadNetworkAsync(_source, new byte[1], 0, 1, _data, token).ConfigureAwait(false) == 0 ? TransferEnd.Exact : TransferEnd.Excess;
         }
         catch (TransientTransportException) when (!token.IsCancellationRequested)
         {
@@ -586,7 +590,7 @@ internal sealed class RemoteReadAheadStream : Stream
         var scratch = new byte[ChunkSize];
         while (_toDrop > 0)
         {
-            var read = await ReadNetworkAsync(_source, scratch, 0, (int)Math.Min(scratch.Length, _toDrop), token).ConfigureAwait(false);
+            var read = await ReadNetworkAsync(_source, scratch, 0, (int)Math.Min(scratch.Length, _toDrop), _data, token).ConfigureAwait(false);
             if (read == 0)
             {
                 throw EndedEarly(_received - _toDrop);
@@ -816,47 +820,60 @@ internal sealed class RemoteReadAheadStream : Stream
         token.ThrowIfCancellationRequested();
     }
 
-    // Reads from the transfer, reporting connection failures as transient, as the download does.
+    // Reads from the transfer, reporting connection failures as transient, as the download does, and
+    // telling the watch when data arrives (bytes read again to be dropped count: data came).
     [SuppressMessage("Performance", "CA1835", Justification = "net472 and netstandard2.0 have no Memory-based Stream overloads.")]
-    private static async Task<int> ReadNetworkAsync(Stream stream, byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+    private static async Task<int> ReadNetworkAsync(Stream stream, byte[] buffer, int offset, int count, DataWatch watch, CancellationToken cancellationToken)
     {
+        int read;
         try
         {
-            return await stream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
+            read = await stream.ReadAsync(buffer, offset, count, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is IOException or SocketException or TimeoutException or FluentFTP.Exceptions.FtpException
                                           && exception is not TransientTransportException)
         {
-            throw DatasusClient.TransferFailed(exception);
+            throw DatasusClient.TransferFailed(exception, watch);
         }
+
+        if (read > 0)
+        {
+            watch.Received();
+        }
+
+        return read;
     }
 
     private TransientTransportException EndedEarly(long received) =>
-        new($"Received {received} of {_size} bytes of {_remote.Relative}.")
+        _data.Stamp(new($"Received {received} of {_size} bytes of {_remote.Relative}.")
         {
             Step = FtpStep.Transferring,
             Kind = TransientFailureKind.EndedEarly,
-        };
+        });
 
     internal static string Operation(RemotePath remote) => $"Streaming {remote.Relative}";
 
     // Records the failure of the attempt under way, the number `attempts` in its sequence: the
     // first of a sequence starts a new log, so the summary, as the count, covers the failures in a
-    // row since the last progress, and its time runs from the start of the first of them.
+    // row since the last progress. Each attempt is timed from its last data, if any came, or from
+    // its start; the time of the sequence runs from that point of its first attempt, so a long
+    // transfer that went well before the first failure is not counted as time spent failing.
     private void Record(TransientTransportException failure, int attempts)
     {
+        var since = RetryPolicy.Since(_attemptStarted, failure);
         if (attempts == 1 || _failures is null)
         {
             _failures = new AttemptLog();
-            _sequenceStarted = _attemptStarted;
+            _sequenceStarted = since;
+            _sequenceFromData = since != _attemptStarted;
         }
 
-        _failures.Add(failure, _retry.Now() - _attemptStarted);
+        _failures.Add(failure, _retry.Now() - since);
     }
 
     // As the retry policy reports a transient failure after its last attempt.
     private DatasusRetriesExhaustedException Exhausted(TransientTransportException failure, int attempts) =>
-        RetryPolicy.Exhausted(Operation(_remote), _remote.Relative, attempts, failure, _failures!, _retry.Now() - _sequenceStarted);
+        RetryPolicy.Exhausted(Operation(_remote), _remote.Relative, attempts, failure, _failures!, _retry.Now() - _sequenceStarted, _sequenceFromData);
 
     private static void Stamp(DatasusTransferException exception, RemotePath remote, int attempts)
     {

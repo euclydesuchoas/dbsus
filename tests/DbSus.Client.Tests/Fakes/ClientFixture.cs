@@ -46,8 +46,9 @@ internal sealed class ClientFixture : IDisposable
 
     public static byte[] CorruptDbc(params string[] codes) => SyntheticDbc.BuildDbc(Dbf(codes), checksum: 0);
 
-    // clock replaces the fixture's Now for that client, for a test that needs to see who asks the time.
-    public DatasusClient Client(bool cache = true, Action<DatasusClientOptions>? configure = null, Func<DateTime>? clock = null)
+    // clock replaces the fixture's Now for that client, for a test that needs to see who asks the time;
+    // retryClock replaces the clock that times the attempts, for a test of the message of exhausted retries.
+    public DatasusClient Client(bool cache = true, Action<DatasusClientOptions>? configure = null, Func<DateTime>? clock = null, Func<TimeSpan>? retryClock = null)
     {
         var options = new DatasusClientOptions
         {
@@ -65,7 +66,8 @@ internal sealed class ClientFixture : IDisposable
             },
             _ => FreeSpace,
             clock ?? (() => Now),
-            TempDirectory);
+            TempDirectory,
+            retryClock);
         _clients.Add(client);
         return client;
     }

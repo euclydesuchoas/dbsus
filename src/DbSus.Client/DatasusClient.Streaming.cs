@@ -552,18 +552,19 @@ public sealed partial class DatasusClient
             {
                 using var stream = await lease.Connection.OpenReadAsync(remote.Full, 0, token).ConfigureAwait(false);
                 var needed = 32 + 4;
+                var watch = new DataWatch(_retry.Now);
                 try
                 {
-                    var prefix = await ReadExactlyAsync(stream, 32, remote, token).ConfigureAwait(false);
+                    var prefix = await ReadExactlyAsync(stream, 32, remote, watch, token).ConfigureAwait(false);
                     var headerLength = prefix[8] | (prefix[9] << 8);
                     needed = Math.Max(32, headerLength) + 4;
-                    var rest = await ReadExactlyAsync(stream, Math.Max(0, headerLength - 32) + 4, remote, token).ConfigureAwait(false);
+                    var rest = await ReadExactlyAsync(stream, Math.Max(0, headerLength - 32) + 4, remote, watch, token).ConfigureAwait(false);
                     return (byte[])[.. prefix, .. rest];
                 }
                 catch (InvalidDataException)
                 {
                     // ReadExactlyAsync throws it when the transfer ends before the bytes asked for.
-                    throw EndedInsideHeader(remote, needed, info.Size);
+                    throw EndedInsideHeader(remote, needed, info.Size, watch);
                 }
                 finally
                 {

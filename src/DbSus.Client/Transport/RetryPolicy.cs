@@ -28,15 +28,16 @@ internal sealed class RetryPolicy(
     /// <summary>
     /// The exception for transient failures that persisted: it begins with the operation, the
     /// number of attempts and the last failure, as it always has, and goes on with what
-    /// <paramref name="log"/> says of the attempts. An unexpected exception of the FTP library is
-    /// the inner exception itself, as it was thrown.
+    /// <paramref name="log"/> says of the attempts (see <see cref="AttemptLog.Describe"/> for
+    /// <paramref name="fromLastData"/>). An unexpected exception of the FTP library is the inner
+    /// exception itself, as it was thrown.
     /// </summary>
-    internal static DatasusRetriesExhaustedException Exhausted(string operation, string remotePath, int attempts, TransientTransportException failure, AttemptLog log, TimeSpan elapsed)
+    internal static DatasusRetriesExhaustedException Exhausted(string operation, string remotePath, int attempts, TransientTransportException failure, AttemptLog log, TimeSpan elapsed, bool fromLastData = false)
     {
         var last = failure.Message;
         var end = last.Length > 0 && last[last.Length - 1] is '.' or '!' or '?' ? string.Empty : ".";
         return new DatasusRetriesExhaustedException(
-            $"{operation} failed after {attempts} {(attempts == 1 ? "attempt" : "attempts")}: {last}{end} {log.Describe(elapsed)}",
+            $"{operation} failed after {attempts} {(attempts == 1 ? "attempt" : "attempts")}: {last}{end} {log.Describe(elapsed, fromLastData)}",
             failure.ReplyCode,
             failure.IsLibraryFailure ? failure.InnerException : failure)
         {
@@ -50,7 +51,9 @@ internal sealed class RetryPolicy(
 
     /// <summary>
     /// As the other overload, giving the action the number of its attempt, from 1; the last one
-    /// allowed is <see cref="MaxRetries"/> + 1.
+    /// allowed is <see cref="MaxRetries"/> + 1. An attempt that failed in a transfer is timed from
+    /// its last data (<see cref="TransientTransportException.LastDataAt"/>); the time of them all
+    /// still counts from the start of the first, since the attempts are the whole operation.
     /// </summary>
     public async Task<T> RunAsync<T>(string operation, string remotePath, Func<int, CancellationToken, Task<T>> action, CancellationToken cancellationToken)
     {
@@ -68,7 +71,7 @@ internal sealed class RetryPolicy(
             {
                 var attempts = attempt + 1;
                 var now = _clock();
-                (log ??= new AttemptLog()).Add(exception, now - attemptStarted);
+                (log ??= new AttemptLog()).Add(exception, now - Since(attemptStarted, exception));
                 if (attempt >= maxRetries)
                 {
                     throw Exhausted(operation, remotePath, attempts, exception, log, now - started);
@@ -103,6 +106,10 @@ internal sealed class RetryPolicy(
         Notify(new DatasusRetryInfo(operation, remotePath, attempts, wait, failure, failure.ReplyCode));
         await delay(wait, cancellationToken).ConfigureAwait(false);
     }
+
+    /// <summary>When the failed attempt is timed from: its last data, if any came after it started, or its start.</summary>
+    internal static TimeSpan Since(TimeSpan attemptStarted, TransientTransportException failure) =>
+        failure.LastDataAt is { } last && last > attemptStarted ? last : attemptStarted;
 
     public TimeSpan Backoff(int attempt)
     {
