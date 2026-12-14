@@ -93,6 +93,26 @@ public sealed class FtpTransportMessageTests : IDisposable
             exception.Message);
     }
 
+    // The failure that the real FluentFTP reports for a data connection that cannot be made must be
+    // one the client recognizes as a failed connection, by its type and its fixed text (see
+    // FtpConnection.IsConnectFailure): a FluentFTP that changes that text fails here, rather than
+    // turning the hint and the summary neutral without notice.
+    [Fact]
+    public async Task ListingDataConnectionFails_TheRealFailureIsRecognizedAsAConnectionThatCouldNotBeMade()
+    {
+        using var client = Client();
+
+        var exception = await Assert.ThrowsAsync<DatasusRetriesExhaustedException>(() => client.ListAsync("/X", Ct));
+
+        var transient = Assert.IsType<DbSus.Client.Transport.TransientTransportException>(exception.InnerException);
+        var original = transient.InnerException;
+        Assert.True(
+            transient.Kind is DbSus.Client.Transport.TransientFailureKind.ConnectTimedOut or DbSus.Client.Transport.TransientFailureKind.ConnectRefused
+                or DbSus.Client.Transport.TransientFailureKind.ConnectFailed or DbSus.Client.Transport.TransientFailureKind.Unreachable,
+            $"FluentFTP {typeof(FluentFTP.AsyncFtpClient).Assembly.GetName().Version} reported {original?.GetType().FullName}: '{original?.Message}', taken as {transient.Kind}.");
+        Assert.Equal("listing", transient.Step);
+    }
+
     // The server lists EPSV and refuses it: the client never asks for it (PASVEX sends PASV), so it
     // does not depend on how FluentFTP falls back from EPSV (FluentFTP 55.1.0 stopped falling back
     // to PASV when FEAT lists EPSV).

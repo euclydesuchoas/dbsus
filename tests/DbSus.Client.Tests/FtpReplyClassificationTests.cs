@@ -122,8 +122,13 @@ public class FtpReplyClassificationTests
         Assert.Equal(TransientFailureKind.ConnectTimedOut, await KindOf(new SocketException((int)SocketError.TimedOut)));
         Assert.Equal(TransientFailureKind.Unreachable, await KindOf(new SocketException((int)SocketError.HostUnreachable)));
         Assert.Equal(TransientFailureKind.ConnectionLost, await KindOf(new SocketException((int)SocketError.ConnectionReset)));
+        Assert.Equal(TransientFailureKind.ConnectionLost, await KindOf(new SocketException((int)SocketError.ConnectionAborted)));
+        Assert.Equal(TransientFailureKind.OtherConnectionFailure, await KindOf(new SocketException((int)SocketError.AddressNotAvailable)));
         Assert.Equal(TransientFailureKind.ConnectFailed, await KindOf(new IOException("Failed to connect to host.")));
-        Assert.Equal(TransientFailureKind.ConnectionLost, await KindOf(new IOException("Unable to read data from the transport connection.")));
+
+        // Text that the client does not recognize, such as a new wording of FluentFTP: neutral.
+        Assert.Equal(TransientFailureKind.OtherConnectionFailure, await KindOf(new IOException("Unable to read data from the transport connection.")));
+        Assert.Equal(TransientFailureKind.OtherConnectionFailure, await KindOf(new IOException("Could not connect to the host (a wording the client does not know).")));
         Assert.Equal(TransientFailureKind.NoAnswer, await KindOf(new TimeoutException("Timed out trying to read data from the socket stream!")));
         Assert.Equal(TransientFailureKind.ConnectTimedOut, await KindOf(new TimeoutException("Timed out trying to connect to IP #1")));
 

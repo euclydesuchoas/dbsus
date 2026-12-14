@@ -311,8 +311,10 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
         return $" {control} {data}";
     }
 
-    // How a failure of the FTP library or of the socket happened, from its type alone (and, for
+    // How a failure of the FTP library or of the socket happened, from its type and code (and, for
     // FluentFTP's connect failures, the fixed text that tells them apart; see IsConnectFailure).
+    // What they do not tell is a neutral "the connection failed": an IOException whose text a new
+    // FluentFTP changed may be a connection that never opened, not one that was lost.
     private static TransientFailureKind KindOf(Exception exception) => exception switch
     {
         TimeoutException when IsConnectFailure(exception) => TransientFailureKind.ConnectTimedOut,
@@ -320,8 +322,10 @@ internal sealed class FtpConnection(FtpSession session, string host, int port, T
         SocketException { SocketErrorCode: SocketError.ConnectionRefused } => TransientFailureKind.ConnectRefused,
         SocketException { SocketErrorCode: SocketError.TimedOut } => TransientFailureKind.ConnectTimedOut,
         SocketException socket when IsConnectFailure(socket) => TransientFailureKind.Unreachable,
+        SocketException { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown or SocketError.Disconnecting }
+            => TransientFailureKind.ConnectionLost,
         IOException when IsConnectFailure(exception) => TransientFailureKind.ConnectFailed,
-        _ => TransientFailureKind.ConnectionLost,
+        _ => TransientFailureKind.OtherConnectionFailure,
     };
 
     // FluentFTP 55 reports a failed TCP connect, for the control or the data connection alike, as a

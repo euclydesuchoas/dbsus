@@ -135,6 +135,7 @@ internal sealed class AttemptLog
         TransientFailureKind.Unreachable => "the server or its network could not be reached",
         TransientFailureKind.NoAnswer => "the server did not answer in time",
         TransientFailureKind.ConnectionLost => "the connection was lost",
+        TransientFailureKind.OtherConnectionFailure => "the connection failed",
         TransientFailureKind.Reply => code is null ? "the server answered with a temporary error" : $"the server answered {code}",
         TransientFailureKind.LibraryFailure => "the FTP library failed unexpectedly",
         TransientFailureKind.ListingUnconfirmed => "the server did not confirm the end of the listing",

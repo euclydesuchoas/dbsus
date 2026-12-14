@@ -63,7 +63,7 @@ public class AttemptSummaryTests
         Assert.Equal(
             "Listing /SIM/CID10/DORES failed after 3 attempts: FTP transport failure while connecting to ftp.datasus.gov.br:21: Timed out trying to connect to IP #1. "
             + "The 3 attempts took 1 min 3 s, waits between them included. "
-            + "Attempt 1 (listing, 0.2 s): the connection was lost. "
+            + "Attempt 1 (listing, 0.2 s): the connection failed. "
             + "Attempts 2 and 3 (connecting, 30.0 s each): a connection attempt got no answer in time.",
             exception.Message);
     }
@@ -128,6 +128,20 @@ public class AttemptSummaryTests
         Assert.Equal("The server answered '530 User cannot log in.' for TYPE I.", exception.Message);
         Assert.Equal(2, exception.Attempts);
         Assert.Equal("530", exception.FtpReplyCode);
+    }
+
+    // An IOException whose text the client does not recognize (FluentFTP may change its wording):
+    // the summary says neither that the connection was lost nor that it never opened.
+    [Fact]
+    public async Task UnrecognizedConnectionFailure_IsNeutral()
+    {
+        var exception = await RunAsync(1, _ => Fail(Connecting, TimeSpan.FromSeconds(0.5), new IOException("Could not connect to the host.")));
+
+        Assert.Equal(
+            "Listing /SIM/CID10/DORES failed after 2 attempts: FTP transport failure while connecting to ftp.datasus.gov.br:21: Could not connect to the host. "
+            + "The 2 attempts took 2.0 s, waits between them included. "
+            + "Attempts 1 and 2 (connecting, 0.5 s each): the connection failed.",
+            exception.Message);
     }
 
     [Fact]

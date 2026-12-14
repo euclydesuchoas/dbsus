@@ -28,6 +28,13 @@ internal enum TransientFailureKind
     /// <summary>The connection was closed or reset.</summary>
     ConnectionLost,
 
+    /// <summary>
+    /// The connection failed in a way that its type and code do not tell, for example an
+    /// IOException whose text is not one the client recognizes: it may not have opened, or it may
+    /// have dropped.
+    /// </summary>
+    OtherConnectionFailure,
+
     /// <summary>The server answered with a transient reply (4xx).</summary>
     Reply,
 
