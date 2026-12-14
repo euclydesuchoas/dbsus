@@ -37,8 +37,9 @@ public sealed class DatasusRetryInfo
     public TimeSpan Delay { get; }
 
     /// <summary>
-    /// Gets the transient failure of that attempt. Its type is internal to the client; use
-    /// <see cref="FtpReplyCode"/> and the message rather than the type.
+    /// Gets the transient failure of that attempt. Its type is not part of the contract and may
+    /// change in any version. To decide what to do, use <see cref="FtpReplyCode"/>; the message is
+    /// for people and logs.
     /// </summary>
     public Exception Exception { get; }
 

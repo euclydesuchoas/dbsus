@@ -55,9 +55,9 @@ public abstract class DatasusTransferException : IOException
 /// <para>
 /// The <see cref="Exception.InnerException"/> is the last failure, and
 /// <see cref="DatasusTransferException.FtpReplyCode"/> its reply code. The type of the inner
-/// exception is not part of the contract and may change in any version; use
-/// <see cref="DatasusTransferException.FtpReplyCode"/> and the message instead. The same holds for
-/// <see cref="DatasusRetryInfo.Exception"/>.
+/// exception is not part of the contract and may change in any version. To decide what to do, use
+/// <see cref="DatasusTransferException.FtpReplyCode"/>; the message is for people and logs. The
+/// same holds for <see cref="DatasusRetryInfo.Exception"/>.
 /// </para>
 /// <para>
 /// A download also throws it, without an inner exception, when the file changed on the server at
@@ -89,8 +89,8 @@ public sealed class DatasusRetriesExhaustedException : DatasusTransferException
 /// <para>
 /// <see cref="DatasusTransferException.FtpReplyCode"/> has the code, and the message has the
 /// reply. When there is an <see cref="Exception.InnerException"/>, its type is not part of the
-/// contract and may change in any version; use <see cref="DatasusTransferException.FtpReplyCode"/>
-/// and the message instead.
+/// contract and may change in any version. To decide what to do, use
+/// <see cref="DatasusTransferException.FtpReplyCode"/>; the message is for people and logs.
 /// </para>
 /// </remarks>
 [SuppressMessage("Design", "CA1032", Justification = "Created only by the client with the transfer details.")]
