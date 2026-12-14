@@ -4,9 +4,9 @@ What `DbSus.Client` does when a connection to the DATASUS FTP server fails or st
 
 ## Two connections
 
-FTP uses two connections: the control connection, to port 21 by default, and a data connection for each listing and each download, to a port the server chooses (passive mode). A failure message names the step (`connecting to`, `listing`, `reading the size and date of`, `opening ... for reading`) with the host and port.
+FTP uses two connections: the control connection, to port 21 by default, and a data connection for each listing and each download, to a port the server chooses (passive mode). A failure message names the step (`connecting to`, `listing`, `reading the size and date of`, `opening ... for reading`) with the host and port; when the attempts run out, the message of the exception also sums them up (see Reading the message of exhausted retries, below).
 
-The underlying FTP library reports a failed connection attempt the same way for both connections (for example `Timed out trying to connect to IP #1`, the number being the position of the address tried). So the message says what is known: whether the control connection was reopened during the step and, for listings and downloads, that a blocked passive data connection is a possible cause.
+The underlying FTP library reports a failed connection attempt the same way for both connections (for example `Timed out trying to connect to IP #1`, the number being the position of the address tried). So the message says what is known: whether the control connection was reopened during the step and, for listings and downloads, whether a blocked passive data connection is a likely cause, from whether this client had opened a data connection to the server before.
 
 Receiving the server's greeting (`220`) on port 21 shows that the control connection can be opened; it does not show that the passive data ports can be reached.
 
@@ -18,7 +18,7 @@ Receiving the server's greeting (`220`) on port 21 shows that the control connec
 - **A transfer without its final reply.** A server that sends a file's bytes to the end and closes the data connection, but never sends the final reply (`226`), leaves the connection waiting for it: the next command on that connection first waits, for a while that the FTP library sets, and then goes on. The data is right and nothing fails; only that command is slower. It holds for downloads (the check of the file's size and time after the transfer) and for reading without a download (the next operation on that connection).
 - **Settings.** The data connection mode and the address family cannot be changed through `DatasusClientOptions`; `Host`, `Port`, `ConnectTimeout` and `ReadTimeout` can.
 
-To see each failed attempt as it happens, set `OnRetry` and log its `Operation`, `RemotePath`, `FtpReplyCode` and `Exception.Message`.
+To see each failed attempt as it happens, set `OnRetry` and log its `Operation`, `RemotePath`, `FtpReplyCode` and `Exception.Message`. When the attempts run out, the message of the exception sums them up too, without the full text of each one.
 
 ## Worst case
 
@@ -36,6 +36,75 @@ These waits end at their timeouts, and canceling the token ends them at once (th
 
 In a web request or any call with a deadline, lower `MaxRetries`, `ConnectTimeout` and `ReadTimeout`, and pass a cancellation token that carries the deadline.
 
+## Reading the message of exhausted retries
+
+From 0.1.0-preview.9, the message of `DatasusRetriesExhaustedException` also says how long the attempts took and how each one failed; earlier versions end it with the last failure. The wording is for people and logs, and it may change in any version: to decide what to do, use the type of the exception and `FtpReplyCode`, never the text of the message.
+
+An example, from a server that never answered:
+
+```text
+Listing /SIM/CID10/DORES failed after 3 attempts: FTP transport failure while connecting to ftp.datasus.gov.br:21: Timed out trying to connect to IP #1. The 3 attempts took 1 min 33 s, waits between them included. Attempts 1 to 3 (connecting, 30.0 s each): a connection attempt got no answer in time.
+```
+
+The message has three parts:
+
+- **The beginning,** as in earlier versions: the operation, the number of attempts and the last failure, with its step, host and port and, for a connection that could not be made, what is known about it (see Two connections, above, and Data connections that worked before, below).
+- **The time:** from the start of the first attempt to the end of the last, the waits between them included. With a single attempt (`MaxRetries` = 0) it reads `The attempt took 4.6 s.`
+- **The attempts,** when there was more than one. Attempts in a row that were in the same step and failed the same way make one group, with the step, how long each one took (one value with `each`, or the shortest and the longest), and how it failed. The steps are `connecting`, `listing`, `reading the size and date`, `opening the transfer` and `transferring`. Past six groups, the message shows the first three and the last three, and a sentence such as `Attempts 4 to 18 are not shown here.` says which are left out.
+
+The summary of the attempts holds no text from the server or from the FTP library: only the step, the kind of failure, a reply code of three digits and the durations. The full text of each failure is in `OnRetry`, as it happens, and the last one is at the beginning of the message. `InnerException` and `FtpReplyCode` are those of the last failure.
+
+### The kinds of failure
+
+| The message says | What it suggests |
+|---|---|
+| `a connection attempt got no answer in time` | About `ConnectTimeout` per attempt: nothing answered. The server is down or overloaded, a firewall drops the packets on the way, or `Host` is wrong. |
+| `a connection attempt was refused` | About 0 s: the host answered that nothing listens on that port, or a firewall rejects the connection. Check `Port`. |
+| `no connection could be made (the name did not resolve, or every address failed)` | Usually about 0 s: check `Host`, the name resolution (DNS) and the network. |
+| `the server or its network could not be reached` | The network has no route to the server. |
+| `the server did not answer in time` | About `ReadTimeout`: a command got no reply. With FluentFTP 55.0.0 on .NET 10, a control connection that the server closed or reset in the middle of a command showed this way too, against a local test server. |
+| `the connection was lost` | The connection was reset or closed, by the server or by something on the way. |
+| `the connection failed` | The client cannot tell how: the error has a text it does not recognize. The full text is in `OnRetry` and, for the last attempt, at the beginning of the message. |
+| `the server answered 421` (or another 4xx code) | A temporary refusal of the server, for example too many connections. |
+| `the FTP library failed unexpectedly` | FluentFTP threw an exception that it is not meant to throw. FluentFTP 55.0.0 does it for a listing on a control connection that the server closed while it was idle (and, on .NET Framework, for one that the server reset in the middle of a listing); the next attempt takes another connection, and usually works. |
+| `the server did not confirm the end of the listing` | The listing came without its final reply (see A known limit of listings, below). |
+| `the server's answer could not be read` | The reply to `SIZE` or `MDTM` was not a size or a time. |
+| `the resumed transfer did not open in time` | The 5-second limit for opening a transfer that resumes ran out (see Time, above). |
+| `no data arrived in time` | A transfer stalled: no data came for `ReadTimeout`. |
+| `the transfer ended before the end of the file` | The data connection closed before the size that the server announced. |
+| `the server sent more than the size it announced` | The file may have changed on the server during the transfer. |
+| `a transient failure` | None of the above. |
+
+### Data connections that worked before
+
+When the last failure is a data connection that could not be made, in a listing or a download, the message says whether this client had opened one to this server before. It ends in one of two ways:
+
+- `This client last opened a data connection to this server 13 min 33 s ago, so a firewall or NAT that blocks the server's passive ports is an unlikely cause, unless the network changed since; the server may be slow or overloaded.`
+- `This client has not opened a data connection to this server yet; a possible cause is a passive data connection being blocked (for example by a firewall or NAT that lets port 21 through but not the server's passive ports).`
+
+The first points to the server, the second to the network (see What to check, below). Each `DatasusClient` keeps only the time of its last data connection; a new client has none. A full message of the first kind:
+
+```text
+Listing /SIM/CID10/DORES failed after 3 attempts: FTP transport failure while listing /dissemin/publicos/SIM/CID10/DORES on ftp.datasus.gov.br:21: Timed out trying to connect to IP #1. The control connection was not reopened during this step. This client last opened a data connection to this server 13 min 33 s ago, so a firewall or NAT that blocks the server's passive ports is an unlikely cause, unless the network changed since; the server may be slow or overloaded. The 3 attempts took 1 min 33 s, waits between them included. Attempts 1 to 3 (listing, 30.0 s each): a connection attempt got no answer in time.
+```
+
+### Transfers, downloads, reading without a download, and permanent failures
+
+- **An attempt that fails in a transfer** is timed from the last data it received, or from its start when none came, and the summary says so: `(transferring, 1 min without data each)`. A transfer that went well for a long time and then dropped shows about 0 s; one that stalled shows about `ReadTimeout`.
+- **A download** counts the attempts of its whole call, so the time of them all is the time of the call, its transfers included. Here the first transfer went well for 25 minutes and then stalled, and its resumption stalled too:
+
+  ```text
+  Downloading /SIHSUS/200801_/Dados/RDRR2206.dbc failed after 2 attempts: The connection failed during a transfer: No data was received for 60 seconds; the connection was closed. The 2 attempts took 27 min 1 s, waits between them included. Attempts 1 and 2 (transferring, 1 min without data each): no data arrived in time.
+  ```
+
+- **Reading without a download (experimental)** counts the failures in a row, and the count starts again once 1 MiB has been read since the last failure (see below). The summary is of those failures, and their time counts from the last data received before the first of them failed. The same 25 minutes and the same two stalls give:
+
+  ```text
+  Streaming /SIHSUS/200801_/Dados/RDRR2206.dbc failed after 2 attempts: The connection failed during a transfer: No data was received for 60 seconds; the connection was closed. The 2 attempts took 2 min 1 s, counted from the last data received before the first of them failed, waits between them included. Attempts 1 and 2 (transferring, 1 min without data each): no data arrived in time.
+  ```
+
+- **A permanent failure after transient ones** ends the operation at once with `DatasusRequestRefusedException`, whose message is the server's reply, for example `The server answered '530 User cannot log in.' for TYPE I.` `Attempts` counts the attempts, those that failed with transient failures before it included; those failures show only in `OnRetry`.
+
 ## Reading without a download (experimental)
 
 What a reader from `OpenStreamingReaderAsync` shows when something goes wrong:
@@ -49,7 +118,7 @@ What a reader from `OpenStreamingReaderAsync` shows when something goes wrong:
 - **A connection that drops.** A transfer that drops, stalls past `ReadTimeout` or ends early resumes on a new connection, with the client's retries and backoff.
   - `OnRetry` reports the attempts of a part's transfer on a background thread. During the opening, those of the listing, of the sizes and times, and of the headers read ahead come from the opening's asynchronous flow.
   - The attempts are counted in a row: the count starts again once 1 MiB has been read since the last failure. A download counts the attempts of its whole call.
-  - When the attempts run out, `Read` throws `DatasusRetriesExhaustedException`, after the records already returned.
+  - When the attempts run out, `Read` throws `DatasusRetriesExhaustedException`, after the records already returned; its message sums up the failures in a row (see Reading the message of exhausted retries, above).
   - A reader holds its connection even while the code does not call `Read`, so a connection closed while idle shows the same way. Each such closing costs one attempt: long pauses again and again, with little read between them, can use up the attempts (a known limitation).
 - **Resuming.** Some servers or networks may not honor a request to resume a transfer from where it stopped.
   - When the opening of such a resumption fails with a transient failure (its 5-second limit runs out, the connection drops, an FTP 4xx reply), the client tries again. It asks for the file from the beginning instead, dropping the bytes already delivered, when at most 16 MiB had been received, or on the last attempt `MaxRetries` allows. Before that transfer too, it checks the file's size and time. This behavior is covered by tests against simulated servers.
@@ -62,6 +131,7 @@ What a reader from `OpenStreamingReaderAsync` shows when something goes wrong:
 - Try another FTP client, in passive mode, and another network.
 - A firewall or NAT has to let through the passive data connections, to the ports the server announces, not only port 21.
 - Try without a VPN, and check whether an antivirus or security suite filters FTP traffic.
+- Read the durations in the message of the exception: about `ConnectTimeout` per attempt means that nothing answered; about 0 s, a refusal or a name that does not resolve (see The kinds of failure, above).
 - Set `OnRetry` and log each failed attempt (see above).
 
 ## A known limit of listings
