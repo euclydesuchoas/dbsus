@@ -58,7 +58,7 @@ The summary of the attempts holds no text from the server or from the FTP librar
 
 | The message says | What it suggests |
 |---|---|
-| `a connection attempt got no answer in time` | About `ConnectTimeout` per attempt: nothing answered. The server is down or overloaded, a firewall drops the packets on the way, or `Host` is wrong. |
+| `a connection attempt got no answer in time` | About `ConnectTimeout` per attempt. In `connecting`, nothing answered: the server is down or overloaded, a firewall drops the packets on the way, or `Host` is wrong. In `listing` or `opening the transfer`, it is the passive data connection that got no answer: see Data connections that worked before, below, for whether a blocked passive connection is the likely cause. |
 | `a connection attempt was refused` | About 0 s. In `connecting`, the host answered that nothing listens on that port, or a firewall rejects the connection: check `Port`. In `listing` or `opening the transfer`, it is the passive data connection that was refused: see Data connections that worked before, below, for whether a blocked passive connection is the likely cause. |
 | `no connection could be made (the name did not resolve, or every address failed)` | Usually about 0 s: check `Host`, the name resolution (DNS) and the network. |
 | `the server or its network could not be reached` | The network has no route to the server. |
