@@ -26,7 +26,7 @@
 
   <ItemGroup Label="Client">
     <PackageVersion Include="FluentFTP" Version="$(FluentFtpVersion)" />
-    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.12" />
+    <PackageVersion Include="Microsoft.Bcl.AsyncInterfaces" Version="10.0.16" />
   </ItemGroup>
 
   <!-- Tracks the libraries' public API in PublicAPI.Shipped.txt and PublicAPI.Unshipped.txt. -->
@@ -40,7 +40,7 @@
 
   <!-- System.Text.Json is in-box on net10.0; the net481 test target needs the package. -->
   <ItemGroup Label="Tests">
-    <PackageVersion Include="System.Text.Json" Version="10.0.12" />
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
 
