@@ -18,7 +18,7 @@ Receiving the server's greeting (`220`) on port 21 shows that the control connec
 - **A transfer without its final reply.** A server that sends a file's bytes to the end and closes the data connection, but never sends the final reply (`226`), leaves the connection waiting for it: the next command on that connection first waits, for a while that the FTP library sets, and then goes on. The data is right and nothing fails; only that command is slower. It holds for downloads (the check of the file's size and time after the transfer) and for reading without a download (the next operation on that connection).
 - **Settings.** The data connection mode and the address family cannot be changed through `DatasusClientOptions`; `Host`, `Port`, `ConnectTimeout` and `ReadTimeout` can.
 
-To see each failed attempt as it happens, set `OnRetry` and log its `Operation`, `RemotePath`, `FtpReplyCode` and `Exception.Message`. When the attempts run out, the message of the exception sums them up too, without the full text of each one.
+To see each attempt that fails and is retried, as it happens, set `OnRetry` and log its `Operation`, `RemotePath`, `FtpReplyCode` and `Exception.Message`. When the attempts run out, the message of the exception sums them up too, without the full text of each one.
 
 ## Worst case
 
@@ -34,7 +34,7 @@ The second and third rows were measured against a local test server with small t
 
 These waits end at their timeouts, and canceling the token ends them at once (the connection is closed and not reused). This was verified on .NET 10 and .NET Framework 4.8.1; .NET 8 and 9, Mono, Unity and Xamarin were not checked.
 
-In a web request or any call with a deadline, lower `MaxRetries`, `ConnectTimeout` and `ReadTimeout`, and pass a cancellation token that carries the deadline.
+In a web request or any call with a deadline, lower `MaxRetries`, `ConnectTimeout` and `ReadTimeout`, and pass a cancellation token that carries the deadline. In a client that is shared and can stay idle, keep `MaxRetries` at `MaxConnections` or more (see Idle connections, under Behavior, in the [client guide](https://github.com/euclydesuchoas/dbsus/blob/main/docs/client.md)).
 
 ## Reading the message of exhausted retries
 
@@ -132,7 +132,10 @@ What a reader from `OpenStreamingReaderAsync` shows when something goes wrong:
 - A firewall or NAT has to let through the passive data connections, to the ports the server announces, not only port 21.
 - Try without a VPN, and check whether an antivirus or security suite filters FTP traffic.
 - Read the durations in the message of the exception: about `ConnectTimeout` per attempt means that nothing answered; about 0 s, a refusal or a name that does not resolve (see The kinds of failure, above).
-- Set `OnRetry` and log each failed attempt (see above).
+- When failures come and go in a client that otherwise works, a wrong `Host` or `Port`, or a firewall that always blocks FTP, is an unlikely cause. Look at these two instead:
+  - **The client's own idle connections,** when the failure comes after a pause: one that was closed, or stopped answering, while the client kept it can cost an attempt of the next operation, about 0 s in the first case and about `ReadTimeout` in the second, and with few retries the operation can fail although the server works (see Idle connections, under Behavior, in the [client guide](https://github.com/euclydesuchoas/dbsus/blob/main/docs/client.md)). An attempt that failed in `connecting` is not one of these: it was making a new connection.
+  - **The server, or the network on the way to it,** at the time of the failure. Only when the last failure is a data connection that could not be opened does the message say whether this client had opened one before (see Data connections that worked before, above); for any other failure, `connecting` included, compare with the operations that worked.
+- In a program that runs for a long time, keep `OnRetry` set, and log it with the time of day, which `DatasusRetryInfo` does not carry. An operation that fails and then works on a retry throws nothing, so only `OnRetry` shows it. The last attempt of an operation that gives up does not reach `OnRetry`: log its exception too.
 
 ## A known limit of listings
 
