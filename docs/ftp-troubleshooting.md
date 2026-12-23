@@ -131,11 +131,11 @@ What a reader from `OpenStreamingReaderAsync` shows when something goes wrong:
 - Try another FTP client, in passive mode, and another network.
 - A firewall or NAT has to let through the passive data connections, to the ports the server announces, not only port 21.
 - Try without a VPN, and check whether an antivirus or security suite filters FTP traffic.
-- Read the durations in the message of the exception: about `ConnectTimeout` per attempt means that nothing answered; about 0 s, a refusal or a name that does not resolve (see The kinds of failure, above).
+- Read the durations in the message of the exception: about `ConnectTimeout` per attempt means that nothing answered; about 0 s, a refusal, a name that does not resolve or, in a step other than `connecting`, an idle connection that had been closed (see The kinds of failure, above, and the next item).
 - When failures come and go in a client that otherwise works, a wrong `Host` or `Port`, or a firewall that always blocks FTP, is an unlikely cause. Look at these two instead:
   - **The client's own idle connections,** when the failure comes after a pause: one that was closed, or stopped answering, while the client kept it can cost an attempt of the next operation, about 0 s in the first case and about `ReadTimeout` in the second, and with few retries the operation can fail although the server works (see Idle connections, under Behavior, in the [client guide](https://github.com/euclydesuchoas/dbsus/blob/main/docs/client.md)). An attempt that failed in `connecting` is not one of these: it was making a new connection.
   - **The server, or the network on the way to it,** at the time of the failure. Only when the last failure is a data connection that could not be opened does the message say whether this client had opened one before (see Data connections that worked before, above); for any other failure, `connecting` included, compare with the operations that worked.
-- In a program that runs for a long time, keep `OnRetry` set, and log it with the time of day, which `DatasusRetryInfo` does not carry. An operation that fails and then works on a retry throws nothing, so only `OnRetry` shows it. The last attempt of an operation that gives up does not reach `OnRetry`: log its exception too.
+- In a program that runs for a long time, keep `OnRetry` set, and log it with the time of day, which `DatasusRetryInfo` does not carry. When an attempt fails and a retry works, the operation throws nothing, so only `OnRetry` shows the failure. The last attempt of an operation that gives up does not reach `OnRetry`: log its exception too.
 
 ## A known limit of listings
 
